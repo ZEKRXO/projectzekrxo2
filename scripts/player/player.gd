@@ -1,12 +1,16 @@
 class_name Player
 extends Entity
 ## A player character. The owning peer runs input, movement, stamina and
-## animation; the server owns HP, XP, deaths and Brands.
+## animation; the server owns HP, XP, stats, deaths, Brands and Sigils.
+##
+## Controls: LMB 5-hit combo, R weapon special (heavy or crit), F block (hold)
+## or parry (tap just before a hit), Space jump, tap Shift dodge / hold sprint,
+## hold 1-4 to charge an Art and release when full.
 
 signal feedback(kind: String, value: float, extra: String)
 
-const HEAVY_HOLD := 0.3
-const COMBO_GRACE := 0.45
+const COMBO_GRACE := 0.5
+const BUFFER_TIME := 0.35
 
 var peer_id := 1
 var xp := 0
@@ -15,6 +19,14 @@ var speed_ratio := 0.0
 var charging_slot := -1
 var in_safe := true
 var serial := 0
+var weapon_kind := "sword"
+var trait_id := ""
+var look: Dictionary = {}
+var stats := {"str": 0, "agi": 0, "vit": 0, "dex": 0}
+var stat_points := 0
+var sigil := ""
+var parries := 0
+var airborne := false
 
 # Server-only
 var combat_until := 0.0
@@ -31,13 +43,16 @@ var action_key := ""
 var _hits_done := 0
 var combo := 0
 var _combo_timer := 0.0
-var _queued_light := false
-var _attack_hold := 0.0
-var _attack_armed := false
+var _buffer := ""               # buffered input: "light", "special", "dodge"
+var _buffer_t := 0.0
 var _parry_t := 0.0
+var _block_was_down := false
 var _stamina_delay := 0.0
 var _dodge_dir := Vector3.ZERO
 var _dodge_t := 0.0
+var _shift_t := 0.0
+var _shift_down := false
+var _hitstop := 0.0
 var lock_target: Entity = null
 var cam_rig: Node3D
 var cam_pitch: Node3D
@@ -47,6 +62,7 @@ var _cam_pitch := -0.25
 var _shake := 0.0
 var _was_dead := false
 var _art_flash := [0.0, 0.0, 0.0, 0.0]
+var trail: WeaponTrail
 
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
 
@@ -59,6 +75,14 @@ func is_local() -> bool:
 	return peer_id == multiplayer.get_unique_id()
 
 
+func arts() -> Array:
+	return GameData.arts(weapon_kind)
+
+
+func stat(k: String) -> int:
+	return int(stats.get(k, 0))
+
+
 ## Called by the spawner on every peer, before the node enters the tree.
 func setup(data: Dictionary) -> void:
 	peer_id = data.id
@@ -67,7 +91,16 @@ func setup(data: Dictionary) -> void:
 	entity_name = data.name
 	level = data.level
 	xp = data.xp
-	max_hp = GameData.max_hp_for_level(level)
+	weapon_kind = data.get("weapon", "sword")
+	trait_id = data.get("trait", "")
+	look = GameData.sanitize_look(data.get("look", {}))
+	var st: Dictionary = data.get("stats", {})
+	for k in GameData.STAT_ORDER:
+		stats[k] = int(st.get(k, 0))
+	stat_points = int(data.get("stat_points", 0))
+	sigil = data.get("sigil", "")
+	parries = int(data.get("parries", 0))
+	max_hp = GameData.max_hp_for_level(level, stat("vit"))
 	hp = max_hp
 	position = data.pos
 	net_pos = data.pos
@@ -86,16 +119,21 @@ func setup(data: Dictionary) -> void:
 	model = Humanoid.new()
 	model.name = "Model"
 	add_child(model)
-	model.build(GameData.palette_for_name(entity_name), "sword")
+	var dual := (trait_id == "twin_blades" and weapon_kind == "sword") or (trait_id == "twin_fangs" and weapon_kind == "dagger")
+	model.build(look, weapon_kind, dual)
 	model.rotation.y = facing
+	trail = WeaponTrail.new()
+	trail.model = model
+	add_child(trail)
 	build_overhead(2.15, true)
 
 	# Movement and guard state: owned by this player's peer.
 	var own := Net.make_sync("OwnerSync", _config([":net_pos", ":facing", ":guard", ":iframes", ":speed_ratio",
-		":charging_slot", ":stamina"], [":net_pos", ":facing"]))
+		":charging_slot", ":stamina", ":airborne"], [":net_pos", ":facing"]))
 	add_child(own)
-	# HP, XP, death and Brand: owned by the server.
-	var srv := Net.make_sync("ServerSync", _config([":hp", ":max_hp", ":dead", ":brand", ":level", ":xp", ":in_safe"], []))
+	# HP, XP, stats, death, Brand and Sigil: owned by the server.
+	var srv := Net.make_sync("ServerSync", _config([":hp", ":max_hp", ":dead", ":brand", ":level", ":xp", ":in_safe",
+		":stats", ":stat_points", ":sigil", ":parries"], []))
 	add_child(srv)
 	set_multiplayer_authority(peer_id, true)
 	srv.set_multiplayer_authority(1)
@@ -165,17 +203,18 @@ func _physics_process(delta: float) -> void:
 		if global_position.distance_to(net_pos) > 6.0:
 			global_position = net_pos
 	if multiplayer.is_server():
-		_server_tick()
+		_server_tick(delta)
 
 
 func _process(delta: float) -> void:
 	if model:
 		model.rotation.y = lerp_angle(model.rotation.y, facing, clampf(delta * 18.0, 0.0, 1.0))
 		model.speed_ratio = speed_ratio
+		model.airborne = airborne
 		model.guard = guard != GameData.Guard.NONE and action == "" and not dead
 		var glow := 0.0
 		if charging_slot >= 0:
-			glow = 0.4 + 0.6 * (art_charge[charging_slot] / float(GameData.ARTS[charging_slot].charge) if is_local() else 0.7)
+			glow = 0.4 + 0.6 * (art_charge[charging_slot] / float(arts()[charging_slot].charge) if is_local() else 0.7)
 		model.set_glow(glow, GameData.UI_ACCENT)
 	if dead and not _was_dead:
 		_was_dead = true
@@ -194,20 +233,20 @@ func _process(delta: float) -> void:
 
 func _update_camera(delta: float) -> void:
 	var target_pos := global_position + Vector3(0, 1.55, 0)
-	cam_rig.global_position = cam_rig.global_position.lerp(target_pos, clampf(delta * 16.0, 0.0, 1.0))
+	cam_rig.global_position = cam_rig.global_position.lerp(target_pos, clampf(delta * 14.0, 0.0, 1.0))
 	if lock_target and is_instance_valid(lock_target) and not lock_target.dead:
 		var to := lock_target.chest_point() - cam_rig.global_position
 		var want_yaw := atan2(-to.x, -to.z)
-		_cam_yaw = lerp_angle(_cam_yaw, want_yaw, clampf(delta * 8.0, 0.0, 1.0))
+		_cam_yaw = lerp_angle(_cam_yaw, want_yaw, clampf(delta * 7.0, 0.0, 1.0))
 		_cam_pitch = lerpf(_cam_pitch, clampf(-0.22 - to.y * 0.01, -0.6, 0.2), clampf(delta * 4.0, 0.0, 1.0))
 	elif lock_target:
 		lock_target = null
 	cam_rig.rotation = Vector3(0, _cam_yaw, 0)
 	cam_pitch.rotation = Vector3(_cam_pitch, 0, 0)
-	_shake = max(_shake - delta * 2.5, 0.0)
+	_shake = max(_shake - delta * 3.0, 0.0)
 	if _shake > 0.0:
-		camera.h_offset = randf_range(-1, 1) * _shake * 0.12
-		camera.v_offset = randf_range(-1, 1) * _shake * 0.12
+		camera.h_offset = randf_range(-1, 1) * _shake * 0.1
+		camera.v_offset = randf_range(-1, 1) * _shake * 0.1
 	else:
 		camera.h_offset = 0.0
 		camera.v_offset = 0.0
@@ -224,19 +263,25 @@ func _owner_physics(delta: float) -> void:
 	if wish.length() > 1.0:
 		wish = wish.normalized()
 
+	if _hitstop > 0.0:
+		_hitstop -= delta
+		if _hitstop <= 0.0:
+			model.time_scale = 1.0
 	if can_input:
 		_handle_combat_input(delta, wish)
-	_tick_action(delta)
+	if _hitstop <= 0.0:
+		_tick_action(delta)
 
 	# Movement
+	var agi_mult := 1.0 + 0.01 * stat("agi")
 	var vel := Vector3.ZERO
-	var speed := GameData.RUN_SPEED
+	var speed := GameData.RUN_SPEED * agi_mult
 	var sprinting := false
 	if Input.is_action_pressed("walk"):
 		speed = GameData.WALK_SPEED
-	elif can_input and Input.is_action_pressed("sprint") and stamina > 1.0 and wish.length() > 0.1 and action == "" \
-			and charging_slot < 0 and guard == GameData.Guard.NONE:
-		speed = GameData.SPRINT_SPEED
+	elif can_input and _shift_down and _shift_t > GameData.DODGE_TAP and stamina > 1.0 and wish.length() > 0.1 \
+			and action == "" and charging_slot < 0 and guard == GameData.Guard.NONE:
+		speed = GameData.SPRINT_SPEED * agi_mult
 		sprinting = true
 		stamina -= GameData.SPRINT_COST * delta
 		_stamina_delay = 0.3
@@ -255,26 +300,36 @@ func _owner_physics(delta: float) -> void:
 				_face_target(delta * 14.0)
 		"attack", "art":
 			var lunge_time: float = action_def.get("lunge_time", 0.16)
-			if action_t < lunge_time:
+			if action_t < lunge_time and _hitstop <= 0.0:
 				vel = forward() * float(action_def.get("lunge", 2.0))
+			# A little steering during the wind-up makes combos feel less locked in.
+			if wish.length() > 0.1 and _hits_done == 0 and lock_target == null:
+				facing = lerp_angle(facing, atan2(-wish.x, -wish.z), clampf(delta * 6.0, 0.0, 1.0))
 			if lock_target and is_instance_valid(lock_target):
 				_face_target(delta * 10.0)
 		"dodge":
 			var k := 1.0 - clampf(_dodge_t / GameData.DODGE_TIME, 0.0, 1.0)
-			vel = _dodge_dir * GameData.DODGE_SPEED * (0.35 + 0.65 * k)
+			vel = _dodge_dir * GameData.DODGE_SPEED * (1.0 + 0.008 * stat("agi")) * (0.35 + 0.65 * k)
 
+	if airborne and action == "":
+		# Less control in the air: keep some momentum.
+		vel = Vector3(velocity.x, 0, velocity.z).lerp(vel, clampf(delta * 4.0, 0.0, 1.0))
 	velocity.x = vel.x
 	velocity.z = vel.z
 	if is_on_floor():
-		velocity.y = -0.5
+		if velocity.y < 0.0:
+			velocity.y = -0.5
+		if can_input and Input.is_action_just_pressed("jump") and action in ["", "stagger"] and guard == GameData.Guard.NONE:
+			velocity.y = GameData.JUMP_VELOCITY
 	else:
-		velocity.y -= _gravity * delta
+		velocity.y -= _gravity * delta * (1.0 if velocity.y > 0.0 else 1.5)
 	if dead:
 		velocity = Vector3.ZERO
 	move_and_slide()
+	airborne = not is_on_floor()
 	net_pos = global_position
 	var horiz := Vector2(velocity.x, velocity.z).length()
-	speed_ratio = 0.0 if action == "dodge" else horiz / GameData.RUN_SPEED
+	speed_ratio = 0.0 if action == "dodge" or airborne else horiz / GameData.RUN_SPEED
 	if global_position.y < -30.0:
 		global_position = Vector3(0, 2, 0)
 
@@ -282,7 +337,7 @@ func _owner_physics(delta: float) -> void:
 	if _stamina_delay > 0.0:
 		_stamina_delay -= delta
 	elif not sprinting:
-		var regen := GameData.STAMINA_REGEN * (0.4 if guard != GameData.Guard.NONE else 1.0)
+		var regen := GameData.STAMINA_REGEN * (1.0 + 0.02 * stat("agi")) * (0.4 if guard != GameData.Guard.NONE else 1.0)
 		stamina = minf(stamina + regen * delta, GameData.STAMINA_MAX)
 	stamina = maxf(stamina, 0.0)
 
@@ -299,79 +354,106 @@ func _handle_combat_input(delta: float, wish: Vector3) -> void:
 	if Input.is_action_just_pressed("lock_on"):
 		_toggle_lock()
 
-	# Dodge: available while idle, after an attack's hit lands, while charging or staggered.
-	if Input.is_action_just_pressed("dodge") and stamina >= GameData.DODGE_COST * 0.5:
-		var can := action == "" or action == "stagger"
-		if action in ["attack", "art"] and _hits_done >= (action_def.hits as Array).size():
-			can = true
-		if can:
-			_start_dodge(wish)
-			return
+	# Shift: tap to dodge, hold to sprint.
+	if Input.is_action_just_pressed("sprint"):
+		_shift_down = true
+		_shift_t = 0.0
+	if _shift_down:
+		_shift_t += delta
+		if not Input.is_action_pressed("sprint"):
+			_shift_down = false
+			if _shift_t <= GameData.DODGE_TAP:
+				_queue("dodge")
+	if Input.is_action_just_pressed("dodge"):
+		_queue("dodge")
 
-	# Block and parry
-	if mouse_ok and Input.is_action_just_pressed("block") and action == "" and charging_slot < 0:
-		_parry_t = GameData.PARRY_WINDOW
+	# Block (hold F) and parry (tap F just before a hit lands).
+	var block_down := Input.is_action_pressed("block")
+	if block_down and not _block_was_down and action == "" and charging_slot < 0:
+		_parry_t = GameData.PARRY_WINDOW + 0.004 * stat("dex")
+	_block_was_down = block_down
 	if _parry_t > 0.0:
 		_parry_t -= delta
 		guard = GameData.Guard.PARRY
-	elif Input.is_action_pressed("block") and action == "" and charging_slot < 0 and stamina > 0.5:
+	elif block_down and action == "" and charging_slot < 0 and stamina > 0.5:
 		guard = GameData.Guard.BLOCK
 	else:
 		guard = GameData.Guard.NONE
 
 	# Arts: hold 1-4 to charge, release when full.
+	var can_air_art := not airborne or sigil == "skyrend"
 	for i in 4:
 		var act := "art_%d" % (i + 1)
 		if Input.is_action_pressed(act) and action == "" and guard == GameData.Guard.NONE \
 				and (charging_slot == -1 or charging_slot == i):
 			charging_slot = i
-			art_charge[i] = minf(art_charge[i] + delta, GameData.ARTS[i].charge)
+			art_charge[i] = minf(art_charge[i] + delta, arts()[i].charge)
 		elif charging_slot == i and not Input.is_action_pressed(act):
 			charging_slot = -1
-			if art_charge[i] >= GameData.ARTS[i].charge - 0.001:
+			if art_charge[i] >= arts()[i].charge - 0.001 and can_air_art:
 				_start_art(i)
 				return
 
-	# Light (tap) and heavy (hold) attacks.
 	if mouse_ok and Input.is_action_just_pressed("attack"):
-		_attack_hold = 0.0
-		_attack_armed = true
-	if _attack_armed:
-		if Input.is_action_pressed("attack"):
-			_attack_hold += delta
-			if _attack_hold >= HEAVY_HOLD:
-				_attack_armed = false
-				if _can_attack():
-					_start_attack("heavy")
+		_queue("light")
+	if Input.is_action_just_pressed("heavy"):
+		_queue("special")
+
+	# Run the buffered input as soon as the current action allows it.
+	if _buffer != "":
+		_buffer_t -= delta
+		if _buffer_t <= 0.0:
+			_buffer = ""
 		else:
-			_attack_armed = false
+			_try_buffered(wish)
+
+
+func _queue(what: String) -> void:
+	_buffer = what
+	_buffer_t = BUFFER_TIME
+
+
+func _try_buffered(wish: Vector3) -> void:
+	match _buffer:
+		"dodge":
+			if stamina < GameData.DODGE_COST * 0.5 or airborne:
+				return
+			var can := action == "" or action == "stagger"
+			# Dodge-cancel the recovery of an attack once its hits have landed.
+			if action in ["attack", "art"] and _hits_done >= (action_def.hits as Array).size():
+				can = true
+			if can:
+				_buffer = ""
+				_start_dodge(wish)
+		"light":
 			if _can_attack():
-				_start_light()
-			elif action == "attack" and _hits_done > 0:
-				_queued_light = true
+				_buffer = ""
+				if _combo_timer <= 0.0:
+					combo = 0
+				_start_attack("l%d" % combo)
+				combo = (combo + 1) % 5
+		"special":
+			if _can_attack():
+				_buffer = ""
+				combo = 0
+				_start_attack("sp")
 
 
 func _can_attack() -> bool:
 	return action == "" and charging_slot < 0 and stamina > 2.0 and not dead
 
 
-func _start_light() -> void:
-	if _combo_timer <= 0.0:
-		combo = 0
-	combo = combo % 3 + 1
-	_start_attack("light%d" % combo)
-
-
 func _start_attack(key: String) -> void:
-	var def: Dictionary = GameData.PLAYER_ATTACKS[key]
-	_begin_action("attack", key, def)
+	_begin_action("attack", key, GameData.attack_def(weapon_kind, key))
 
 
 func _start_art(i: int) -> void:
-	var def: Dictionary = GameData.ARTS[i]
 	art_charge[i] = 0.0
 	_art_flash[i] = 0.6
-	_begin_action("art", "art%d" % i, def)
+	var def: Dictionary = arts()[i]
+	_begin_action("art", "a%d" % i, def)
+	if airborne and sigil == "skyrend":
+		stamina += float(def.stamina)
 	Fx.sparks(get_parent(), global_position + Vector3(0, 1.2, 0) + forward() * 0.5, GameData.UI_ACCENT, 24, 5.0, 0.45)
 
 
@@ -391,13 +473,13 @@ func _begin_action(kind: String, key: String, def: Dictionary) -> void:
 	action_def = def
 	action_t = 0.0
 	_hits_done = 0
-	_queued_light = false
 	guard = GameData.Guard.NONE
 	stamina -= float(def.stamina)
 	_stamina_delay = GameData.STAMINA_REGEN_DELAY
-	var spin := 1080.0 if def.pose == "spin" else 0.0
+	var spin := (720.0 if def.hits.size() == 2 else 1080.0) if def.pose == "spin" else 0.0
 	var hop := 1.4 if def.pose == "leap" else 0.0
 	model.play_attack(def.pose, def.hits, def.duration, spin, hop)
+	trail.start(def.duration)
 	rpc_play.rpc(def.pose, def.hits, def.duration, spin, hop)
 
 
@@ -433,21 +515,21 @@ func _tick_action(delta: float) -> void:
 				action = ""
 				iframes = false
 		"stagger":
-			if action_t >= 0.35:
+			if action_t >= 0.32:
 				action = ""
 		"attack", "art":
 			var hits: Array = action_def.hits
 			while _hits_done < hits.size() and action_t >= float(hits[_hits_done]):
 				_send_hit(action_key, _hits_done)
 				_hits_done += 1
-			if action_t >= float(action_def.duration):
+			# Light attacks can chain as soon as the swing has followed through.
+			var recover := float(action_def.duration)
+			if _buffer == "light" and action_key.begins_with("l") and _hits_done >= hits.size():
+				recover = minf(recover, float(hits[-1]) + 0.12)
+			if action_t >= recover:
 				action = ""
-				if action_key.begins_with("light"):
+				if action_key.begins_with("l"):
 					_combo_timer = COMBO_GRACE
-				if _queued_light:
-					_queued_light = false
-					if _can_attack():
-						_start_light()
 
 
 func _send_hit(key: String, idx: int) -> void:
@@ -482,6 +564,13 @@ func _toggle_lock() -> void:
 	lock_target = best
 
 
+func request_stat(k: String) -> void:
+	if multiplayer.is_server():
+		srv_add_stat(k)
+	else:
+		srv_add_stat.rpc_id(1, k)
+
+
 # ---------------------------------------------------------------- RPCs
 
 ## Remote peers mirror this player's attack animation.
@@ -489,6 +578,7 @@ func _toggle_lock() -> void:
 func rpc_play(pose: String, hits: Array, duration: float, spin: float, hop: float) -> void:
 	if model:
 		model.play_attack(pose, hits, duration, spin, hop)
+		trail.start(duration)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -507,12 +597,8 @@ func srv_hit(key: String, idx: int, face: float) -> void:
 		return
 	if dead:
 		return
-	var def: Dictionary
-	if GameData.PLAYER_ATTACKS.has(key):
-		def = GameData.PLAYER_ATTACKS[key]
-	elif key.begins_with("art") and key.length() == 4:
-		def = GameData.ARTS[clampi(int(key.substr(3)), 0, 3)]
-	else:
+	var def := GameData.attack_def(weapon_kind, key)
+	if def.is_empty():
 		return
 	if idx < 0 or idx >= (def.hits as Array).size():
 		return
@@ -526,6 +612,60 @@ func srv_hit(key: String, idx: int, face: float) -> void:
 	var world := get_tree().current_scene
 	if world and world.has_method("resolve_attack"):
 		world.resolve_attack(self, def)
+
+
+## Server: spend a stat point.
+@rpc("any_peer", "call_remote", "reliable")
+func srv_add_stat(k: String) -> void:
+	if not multiplayer.is_server() or dead:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if sender != 0 and sender != peer_id:
+		return
+	if stat_points <= 0 or not k in GameData.STAT_ORDER:
+		return
+	var st := stats.duplicate()
+	st[k] = int(st[k]) + 1
+	stats = st                         # reassign so the synchronizer sees the change
+	stat_points -= 1
+	if k == "vit":
+		var old := max_hp
+		max_hp = GameData.max_hp_for_level(level, stat("vit"))
+		hp += max_hp - old
+	send_feedback("progress")
+
+
+## Server: damage multiplier for this player's attack against a target.
+func damage_mult(def: Dictionary, target: Entity) -> float:
+	var m := 1.0 + GameData.PLAYER_DAMAGE_PER_LEVEL * float(level - 1)
+	var scale_stat: String = def.get("scale", GameData.weapon(weapon_kind).scale)
+	m *= 1.0 + 0.03 * stat(scale_stat)
+	match trait_id:
+		"affinity_sword":
+			if weapon_kind == "sword": m *= 1.15
+		"affinity_dagger":
+			if weapon_kind == "dagger": m *= 1.15
+		"affinity_greatsword":
+			if weapon_kind == "greatsword": m *= 1.15
+		"jack":
+			m *= 1.06
+		"monster_hunter":
+			if target is Mob: m *= 1.2
+		"twin_blades":
+			if weapon_kind == "sword": m *= 1.12
+		"twin_fangs":
+			if weapon_kind == "dagger": m *= 1.12
+	if sigil == "floorbreaker" and target is Mob and target.is_boss:
+		m *= 1.25
+	return m
+
+
+func crit_chance() -> float:
+	return GameData.CRIT_CHANCE + 0.005 * stat("dex")
+
+
+func block_reduction() -> float:
+	return minf(GameData.BLOCK_REDUCTION + 0.006 * stat("str"), 0.9)
 
 
 func send_feedback(kind: String, value: float = 0.0, extra: String = "") -> void:
@@ -544,12 +684,19 @@ func cl_feedback(kind: String, value: float, extra: String) -> void:
 	match kind:
 		"landed":
 			for i in 4:
-				art_charge[i] = minf(art_charge[i] + value, GameData.ARTS[i].charge)
+				art_charge[i] = minf(art_charge[i] + value, arts()[i].charge)
+			# Hit-stop: freeze the swing for a few frames so hits feel heavy.
+			_hitstop = 0.065 if extra != "big" else 0.11
+			model.time_scale = 0.03
+			_shake = maxf(_shake, 0.18 if extra != "big" else 0.35)
 		"parry_ok":
 			for i in 4:
-				art_charge[i] = minf(art_charge[i] + value, GameData.ARTS[i].charge)
+				art_charge[i] = minf(art_charge[i] + value, arts()[i].charge)
 			model.play_parry()
-			_shake = 0.25
+			_shake = 0.3
+			_hitstop = 0.12
+			model.time_scale = 0.03
+			_save_progress()
 		"got_parried":
 			_interrupt()
 			_shake = 0.4
@@ -561,14 +708,22 @@ func cl_feedback(kind: String, value: float, extra: String) -> void:
 			_shake = clampf(value / 30.0, 0.25, 0.9)
 			if extra == "stagger":
 				_interrupt()
-		"xp":
-			Profile.record_progress(level, xp)
+		"xp", "progress", "sigil":
+			_save_progress()
 		"died":
 			lock_target = null
 			charging_slot = -1
 			guard = GameData.Guard.NONE
 			Profile.record_death(extra)
 	feedback.emit(kind, value, extra)
+
+
+## Progress arrives through the ServerSync a moment after the feedback RPC, so
+## wait a beat before saving.
+func _save_progress() -> void:
+	await get_tree().create_timer(0.25).timeout
+	if is_instance_valid(self) and not dead:
+		Profile.record_progress(level, xp, stat_points, stats, sigil, parries)
 
 
 ## Stagger: a brief flinch that cancels the attack in progress. Never blocks
@@ -580,22 +735,31 @@ func _interrupt() -> void:
 		charging_slot = -1
 		model.play_stagger()
 		rpc_stagger.rpc()
+	model.hit_flash()
 
 
 @rpc("authority", "call_remote", "reliable")
 func rpc_stagger() -> void:
 	if model:
 		model.play_stagger()
+		model.hit_flash()
 
 
 # ---------------------------------------------------------------- server
 
-func _server_tick() -> void:
+func _server_tick(delta: float) -> void:
 	var t := now()
 	var flat := Vector2(net_pos.x, net_pos.z)
 	in_safe = flat.length() < GameData.SAFE_ZONE_RADIUS
 	if brand == GameData.Brand.AGGRESSOR and t > aggressor_until:
 		brand = GameData.Brand.CLEAR
+	# Lantern Heart: nearby players slowly regenerate.
+	if sigil == "lantern_heart" and not dead:
+		var world := get_tree().current_scene
+		if world and world.has_method("players"):
+			for p in world.players():
+				if p != self and not p.dead and p.global_position.distance_to(global_position) < 10.0:
+					p.hp = minf(p.hp + p.max_hp * 0.01 * delta, p.max_hp)
 
 
 func art_flash(i: int) -> float:

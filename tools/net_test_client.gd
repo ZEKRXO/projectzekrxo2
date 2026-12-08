@@ -40,7 +40,7 @@ func _process(_delta: float) -> bool:
 		_phase = 1
 	elif _phase == 1 and elapsed > 3400:
 		var me = w.players().filter(func(p): return p.is_local())[0]
-		me._send_hit("heavy", 0)
+		me._send_hit("sp", 0)
 		_phase = 2
 	elif _phase == 2 and elapsed > 4600:
 		var husk = w.entities.get_node_or_null(NodePath(_husk_name))

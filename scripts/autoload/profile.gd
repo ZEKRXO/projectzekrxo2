@@ -1,13 +1,26 @@
 extends Node
-## Local account profile: the living character (if any), the Fallen wall and settings.
-## Phase 1 keeps this on the player's PC. Later phases move characters to the
-## server so permadeath can't be dodged by copying files.
+## Local account profile: two character slots, the account-wide trait, saved
+## looks, the Fallen wall and settings. Phase 1-2 keep this on the player's PC.
+## Later phases move characters to the server so permadeath can't be dodged by
+## copying files.
+
+const SLOTS := 2
 
 var path := "user://profile.json"
-
-var character: Dictionary = {}       # {} means no living character
+var slots: Array = [{}, {}]           # {} = empty slot
+var active_slot := 0
+var trait_id := ""                    # account-wide; survives death
+var trait_rerolls := 0
+var saved_looks: Array = []           # survive permadeath
 var fallen: Array = []                # memorial entries, newest first
 var settings := {"mouse_sensitivity": 0.0025, "invert_y": false, "last_ip": "127.0.0.1", "last_port": 24680}
+
+## The character in the active slot ({} if empty).
+var character: Dictionary:
+	get:
+		return slots[active_slot]
+	set(v):
+		slots[active_slot] = v
 
 
 func _ready() -> void:
@@ -18,20 +31,36 @@ func has_character() -> bool:
 	return not character.is_empty()
 
 
-func create_character(char_name: String) -> void:
+func create_character(char_name: String, look: Dictionary = {}, weapon := "sword") -> void:
 	char_name = char_name.strip_edges().substr(0, 16)
 	if char_name.is_empty():
 		char_name = "Wanderer"
+	if not GameData.WEAPONS.has(weapon):
+		weapon = "sword"
 	character = {"name": char_name, "level": 1, "xp": 0, "highest_floor": 1,
+		"stat_points": 0, "stats": {"str": 0, "agi": 0, "vit": 0, "dex": 0},
+		"look": GameData.sanitize_look(look if not look.is_empty() else GameData.default_look()),
+		"weapon": weapon, "sigil": "", "parries": 0,
 		"created": Time.get_datetime_string_from_system()}
 	save_profile()
 
 
-func record_progress(level: int, xp: int) -> void:
+func set_trait(t: String) -> void:
+	if GameData.TRAITS.has(t):
+		trait_id = t
+		save_profile()
+
+
+func record_progress(level: int, xp: int, stat_points: int, stats: Dictionary, sigil: String, parries: int) -> void:
 	if character.is_empty():
 		return
-	character.level = level
-	character.xp = xp
+	var c := character
+	c.level = level
+	c.xp = xp
+	c.stat_points = stat_points
+	c.stats = stats.duplicate()
+	c.sigil = sigil
+	c.parries = parries
 	save_profile()
 
 
@@ -39,14 +68,25 @@ func record_progress(level: int, xp: int) -> void:
 func record_death(cause: String) -> void:
 	if character.is_empty():
 		return
+	var c := character
 	fallen.push_front({
-		"name": character.name, "level": character.level,
-		"floor": character.get("highest_floor", 1), "cause": cause,
+		"name": c.name, "level": c.level,
+		"floor": c.get("highest_floor", 1), "cause": cause,
 		"date": Time.get_date_string_from_system(),
+		"sigil": c.get("sigil", ""),
 	})
 	if fallen.size() > 50:
 		fallen.resize(50)
 	character = {}
+	save_profile()
+
+
+func save_look(look: Dictionary, look_name: String) -> void:
+	var l := look.duplicate()
+	l["name"] = look_name
+	saved_looks.push_front(l)
+	if saved_looks.size() > 12:
+		saved_looks.resize(12)
 	save_profile()
 
 
@@ -55,21 +95,51 @@ func save_profile() -> void:
 	if f == null:
 		push_warning("Could not save profile")
 		return
-	f.store_string(JSON.stringify({"character": character, "fallen": fallen, "settings": settings}, "  "))
+	f.store_string(JSON.stringify({"slots": slots, "active_slot": active_slot, "trait": trait_id,
+		"trait_rerolls": trait_rerolls, "saved_looks": saved_looks, "fallen": fallen, "settings": settings}, "  "))
 
 
 func load_profile() -> void:
+	slots = [{}, {}]
+	active_slot = 0
 	if not FileAccess.file_exists(path):
 		return
 	var f := FileAccess.open(path, FileAccess.READ)
 	var data = JSON.parse_string(f.get_as_text())
 	if typeof(data) != TYPE_DICTIONARY:
 		return
-	character = data.get("character", {})
+	if data.has("slots"):
+		var s: Array = data.slots
+		for i in mini(s.size(), SLOTS):
+			slots[i] = s[i] if typeof(s[i]) == TYPE_DICTIONARY else {}
+	elif data.has("character"):
+		slots[0] = data.character    # phase 1 save
+	active_slot = clampi(int(data.get("active_slot", 0)), 0, SLOTS - 1)
+	trait_id = str(data.get("trait", ""))
+	trait_rerolls = int(data.get("trait_rerolls", 0))
+	saved_looks = data.get("saved_looks", [])
 	fallen = data.get("fallen", [])
-	var s: Dictionary = data.get("settings", {})
-	for k in s:
-		settings[k] = s[k]
-	if character.has("level"):
-		character.level = int(character.level)
-		character.xp = int(character.xp)
+	var st: Dictionary = data.get("settings", {})
+	for k in st:
+		settings[k] = st[k]
+	for i in SLOTS:
+		slots[i] = _fix_character(slots[i])
+
+
+## Fill in fields older saves don't have, and turn JSON floats back into ints.
+func _fix_character(c: Dictionary) -> Dictionary:
+	if c.is_empty():
+		return c
+	c.level = int(c.get("level", 1))
+	c.xp = int(c.get("xp", 0))
+	c.stat_points = int(c.get("stat_points", GameData.STAT_POINTS_PER_LEVEL * (c.level - 1)))
+	var st: Dictionary = c.get("stats", {})
+	c.stats = {}
+	for k in GameData.STAT_ORDER:
+		c.stats[k] = int(st.get(k, 0))
+	c.look = GameData.sanitize_look(c.get("look", {}))
+	c.weapon = str(c.get("weapon", "sword"))
+	c.sigil = str(c.get("sigil", ""))
+	c.parries = int(c.get("parries", 0))
+	c.highest_floor = int(c.get("highest_floor", 1))
+	return c

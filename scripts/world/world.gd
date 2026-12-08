@@ -59,10 +59,13 @@ func _request_spawn_local() -> void:
 	if not Profile.has_character():
 		return   # the HUD shows character creation; it calls request_new_life()
 	var c := Profile.character
+	var info := {"name": c.name, "level": c.level, "xp": c.xp, "look": c.look, "weapon": c.weapon,
+		"stats": c.stats, "stat_points": c.stat_points, "sigil": c.sigil, "parries": c.parries,
+		"trait": Profile.trait_id}
 	if multiplayer.is_server():
-		srv_spawn_player(c.name, c.level, c.xp)
+		srv_spawn_player(info)
 	else:
-		srv_spawn_player.rpc_id(1, c.name, c.level, c.xp)
+		srv_spawn_player.rpc_id(1, info)
 
 
 ## Called by the HUD after the player creates a new character.
@@ -94,7 +97,7 @@ func _spawn_entity(data: Dictionary) -> Node:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func srv_spawn_player(char_name: String, lvl: int, xp: int) -> void:
+func srv_spawn_player(info: Dictionary) -> void:
 	if not multiplayer.is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
@@ -104,16 +107,39 @@ func srv_spawn_player(char_name: String, lvl: int, xp: int) -> void:
 	for p in players():
 		if p.peer_id == id and not p.dead:
 			return
-	char_name = char_name.strip_edges().substr(0, 16)
+	# Phase 2 still trusts the client's save; later phases keep characters on the server.
+	var char_name := str(info.get("name", "")).strip_edges().substr(0, 16)
 	if char_name.is_empty():
 		char_name = "Wanderer"
-	lvl = clampi(lvl, 1, 100)
+	var lvl := clampi(int(info.get("level", 1)), 1, 100)
+	var st_in: Dictionary = info.get("stats", {}) if typeof(info.get("stats")) == TYPE_DICTIONARY else {}
+	var st := {}
+	var spent := 0
+	for k in GameData.STAT_ORDER:
+		st[k] = clampi(int(st_in.get(k, 0)), 0, 300)
+		spent += st[k]
+	var budget := GameData.STAT_POINTS_PER_LEVEL * (lvl - 1)
+	if spent > budget:
+		st = {"str": 0, "agi": 0, "vit": 0, "dex": 0}
+		spent = 0
+	var weapon := str(info.get("weapon", "sword"))
+	if not GameData.WEAPONS.has(weapon):
+		weapon = "sword"
+	var trait_id := str(info.get("trait", ""))
+	if not GameData.TRAITS.has(trait_id):
+		trait_id = ""
+	var sigil := str(info.get("sigil", ""))
+	if not GameData.SIGILS.has(sigil):
+		sigil = ""
 	_player_serial[id] = int(_player_serial.get(id, 0)) + 1
 	var ang := randf() * TAU
 	var pos := Vector3(cos(ang), 0, sin(ang)) * randf_range(4.0, 7.0) + Vector3(0, 0.2, 0)
+	var look_in: Dictionary = info.get("look", {}) if typeof(info.get("look")) == TYPE_DICTIONARY else {}
 	spawner.spawn({"t": "player", "id": id, "serial": _player_serial[id], "name": char_name,
-		"level": lvl, "xp": max(xp, 0), "pos": pos, "facing": 0.0})
-	print("[Shard] %s (Lv %d) entered as peer %d" % [char_name, lvl, id])
+		"level": lvl, "xp": maxi(int(info.get("xp", 0)), 0), "pos": pos, "facing": 0.0,
+		"look": GameData.sanitize_look(look_in), "weapon": weapon, "trait": trait_id, "sigil": sigil,
+		"stats": st, "stat_points": budget - spent, "parries": maxi(int(info.get("parries", 0)), 0)})
+	print("[Shard] %s (Lv %d, %s) entered as peer %d" % [char_name, lvl, weapon, id])
 
 
 func _on_peer_left(id: int) -> void:
@@ -198,7 +224,7 @@ func _apply_hit(attacker: Entity, t: Entity, atk: Dictionary) -> void:
 	var now := Time.get_ticks_msec() / 1000.0
 	var dmg := float(atk.damage)
 	if attacker is Player:
-		dmg *= 1.0 + GameData.PLAYER_DAMAGE_PER_LEVEL * float(attacker.level - 1)
+		dmg *= attacker.damage_mult(atk, t)
 	var cut_world: Vector3 = Basis(Vector3.UP, attacker.facing) * (atk.cut as Vector3)
 	var hit_point := t.chest_point() + (attacker.global_position - t.global_position).normalized() * 0.25 * t.scale_factor()
 	var thrust: bool = atk.get("thrust", false)
@@ -217,22 +243,37 @@ func _apply_hit(attacker: Entity, t: Entity, atk: Dictionary) -> void:
 		var front := tp.forward().dot(to_att.normalized()) > 0.15
 		if tp.guard == GameData.Guard.PARRY and front and not atk.multi:
 			_all(&"fx_ring", tp.chest_point() + tp.forward() * 0.4, "parry")
+			tp.parries += 1
 			tp.send_feedback("parry_ok", GameData.ART_CHARGE_PER_PARRY)
+			if tp.parries >= GameData.STILLWATER_PARRIES and tp.sigil == "":
+				_award_sigil(tp, "stillwater")
+			if tp.sigil == "stillwater":
+				for m in mobs():
+					if m.global_position.distance_to(tp.global_position) < 8.0:
+						m.slow_until = now + 1.0
 			attacker.opened_until = now + GameData.COUNTER_WINDOW
 			if attacker is Mob:
 				attacker.on_parried()
 			elif attacker is Player:
 				attacker.send_feedback("got_parried")
 			return
-		if tp.guard != GameData.Guard.NONE and front and tp.stamina > 1.0:
+		if tp.guard != GameData.Guard.NONE and front and tp.stamina > 1.0 and not atk.get("guard_break", false):
 			var full := dmg
-			dmg *= 1.0 - GameData.BLOCK_REDUCTION
+			dmg *= 1.0 - tp.block_reduction()
 			_all(&"fx_ring", tp.chest_point() + tp.forward() * 0.45, "block")
 			tp.send_feedback("blocked", full * GameData.BLOCK_STAMINA_PER_DAMAGE)
+			if attacker is Player:
+				attacker.send_feedback("landed", GameData.ART_CHARGE_PER_HIT * 0.5)
 			_damage(attacker, tp, dmg)
 			return
 
-	var crit := attacker is Player and randf() < GameData.CRIT_CHANCE
+	var crit := false
+	if attacker is Player:
+		crit = atk.get("always_crit", false) or randf() < attacker.crit_chance()
+		# Backstab: daggers' Vital Stab hits much harder from behind.
+		var behind := t.forward().dot((attacker.global_position - t.global_position).normalized()) < -0.3
+		if behind and atk.has("backstab"):
+			dmg *= float(atk.backstab)
 	if now < t.opened_until:
 		dmg *= GameData.COUNTER_BONUS
 		crit = true
@@ -242,7 +283,7 @@ func _apply_hit(attacker: Entity, t: Entity, atk: Dictionary) -> void:
 	_all(&"fx_hit", String(t.name), hit_point, cut_world, strength, crit, thrust)
 
 	if attacker is Player:
-		attacker.send_feedback("landed", GameData.ART_CHARGE_PER_HIT)
+		attacker.send_feedback("landed", GameData.ART_CHARGE_PER_HIT, "big" if float(atk.get("poise", 0)) >= 40.0 or crit else "")
 	if t is Mob:
 		var m := t as Mob
 		m.take_poise(float(atk.poise))
@@ -301,6 +342,7 @@ func _kill(t: Entity, killer: Entity) -> void:
 					_give_xp(p, xp)
 		if m.is_boss:
 			_all(&"fx_banner", "%s defeated" % m.entity_name, 2)
+			_boss_sigils(m, killer)
 		var kind := m.kind
 		var home := m.spawn_pos
 		var respawn: float = m.def.respawn
@@ -316,12 +358,54 @@ func _give_xp(p: Player, amount: int) -> void:
 	while p.xp >= GameData.xp_to_next(p.level):
 		p.xp -= GameData.xp_to_next(p.level)
 		p.level += 1
+		p.stat_points += GameData.STAT_POINTS_PER_LEVEL
 		leveled = true
 	if leveled:
-		p.max_hp = GameData.max_hp_for_level(p.level)
+		p.max_hp = GameData.max_hp_for_level(p.level, p.stat("vit"))
 		p.hp = p.max_hp
 		_all(&"fx_ring", p.global_position + Vector3(0, 1.0, 0), "level")
 	p.send_feedback("xp", float(amount), "level" if leveled else "")
+
+
+# ---------------------------------------------------------------- Sigils (server)
+
+var shard_state_path := "user://shard_state.json"
+
+
+func _shard_state() -> Dictionary:
+	if FileAccess.file_exists(shard_state_path):
+		var d = JSON.parse_string(FileAccess.open(shard_state_path, FileAccess.READ).get_as_text())
+		if typeof(d) == TYPE_DICTIONARY:
+			return d
+	return {}
+
+
+func _boss_sigils(boss: Mob, killer: Entity) -> void:
+	# Floorbreaker: everyone who fought in the first clear of this floor on this Shard.
+	var state := _shard_state()
+	if not state.get("floor1_cleared", false):
+		state["floor1_cleared"] = true
+		state["floor1_first_clear"] = Time.get_datetime_string_from_system()
+		var f := FileAccess.open(shard_state_path, FileAccess.WRITE)
+		if f:
+			f.store_string(JSON.stringify(state))
+		for pid in boss.contributors:
+			for p in players():
+				if p.peer_id == pid and not p.dead and p.sigil == "":
+					_award_sigil(p, "floorbreaker")
+	# Rare drop for whoever landed the killing blow.
+	if killer is Player and killer.sigil == "" and randf() < GameData.SIGIL_BOSS_DROP:
+		_award_sigil(killer, ["lantern_heart", "skyrend"][randi() % 2])
+
+
+func _award_sigil(p: Player, id: String) -> void:
+	if p.sigil != "" or not GameData.SIGILS.has(id):
+		return
+	p.sigil = id
+	p.send_feedback("sigil", 0.0, id)
+	_all(&"fx_ring", p.global_position + Vector3(0, 1.0, 0), "level")
+	_all(&"fx_banner", "%s awakened a Sigil: %s" % [p.entity_name, GameData.SIGILS[id].name], 2)
+	print("[Shard] %s earned Sigil %s" % [p.entity_name, id])
 
 
 # ---------------------------------------------------------------- effects (all peers)
@@ -345,6 +429,8 @@ func fx_hit(target_name: String, point: Vector3, cut: Vector3, strength: float, 
 	if t == null:
 		return
 	Fx.slash_trail(t, point, cut, strength, crit, thrust)
+	if t is Entity and t.model:
+		t.model.hit_flash()
 	Fx.sparks(entities, point, Color(1.0, 0.45, 0.25), 10, 3.5, 0.3)
 	if hud:
 		hud.on_hit_event(t, point)

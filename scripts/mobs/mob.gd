@@ -22,6 +22,7 @@ var _think := 0.0
 var contributors := {}           # peer_id -> damage dealt
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
 var _was_dead := false
+var slow_until := 0.0            # Stillwater slows mobs briefly
 
 
 func setup(data: Dictionary) -> void:
@@ -52,7 +53,7 @@ func setup(data: Dictionary) -> void:
 	model = Humanoid.new()
 	model.name = "Model"
 	add_child(model)
-	model.build(def.palette, "warden" if is_boss else "husk")
+	model.build(GameData.look_from_palette(def.palette), "warden" if is_boss else "husk")
 	model.scale = Vector3.ONE * s
 	model.rotation.y = facing
 	_decorate()
@@ -123,6 +124,8 @@ func _server_ai(delta: float) -> void:
 	if dead:
 		velocity = Vector3.ZERO
 		return
+	if now() < slow_until:
+		delta *= 0.3
 	_state_t += delta
 	_think -= delta
 	var vel := Vector3.ZERO

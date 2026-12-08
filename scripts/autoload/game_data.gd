@@ -17,6 +17,8 @@ const DODGE_TIME := 0.38
 const DODGE_IFRAME_START := 0.03
 const DODGE_IFRAME_END := 0.28          # about 0.25 s of invincibility
 const DODGE_COST := 22.0
+const DODGE_TAP := 0.22               # tap Shift to dodge, hold to sprint
+const JUMP_VELOCITY := 5.6
 const PARRY_WINDOW := 0.2
 const BLOCK_REDUCTION := 0.75           # blocked hits deal 25%
 const BLOCK_STAMINA_PER_DAMAGE := 0.9
@@ -34,63 +36,146 @@ const XP_PER_LEVEL := 100               # level n needs n * this
 enum Guard { NONE, BLOCK, PARRY }
 enum Brand { CLEAR, AGGRESSOR, BRANDED }
 
-## Player attacks. "hits" are times (s) after start when a hit check happens.
-## "cut" is the direction of the blade's path in the attacker's local space,
-## used to orient the slash trail on whoever gets hit.
-const PLAYER_ATTACKS := {
-	"light1": {
-		"name": "Slash", "damage": 11.0, "hits": [0.17], "duration": 0.42, "range": 2.4,
-		"arc": 110.0, "stamina": 12.0, "poise": 12.0, "multi": false,
-		"cut": Vector3(-1.0, -0.35, 0.0), "lunge": 2.0, "pose": "slash_rl",
+## Weapons. Each has a 5-hit light combo (LMB), a weapon-specific R attack
+## (heavy for big blades, a guaranteed crit for daggers) and four Arts.
+## "hits" are times (s) after start when a hit check happens. "cut" is the
+## direction of the blade's path in the attacker's local space (for the slash
+## trail). "scale" says which stat boosts it: "str" heavy, "dex" light.
+const WEAPONS := {
+	"sword": {
+		"name": "One-handed Sword", "scale": "dex", "item": "Iron Sword",
+		"light": [
+			{"name": "Slash", "damage": 10.0, "hits": [0.15], "duration": 0.36, "range": 2.4, "arc": 110.0,
+				"stamina": 9.0, "poise": 10.0, "multi": false, "cut": Vector3(-1.0, -0.35, 0.0), "lunge": 2.2, "pose": "slash_rl"},
+			{"name": "Return Slash", "damage": 10.0, "hits": [0.14], "duration": 0.36, "range": 2.4, "arc": 110.0,
+				"stamina": 9.0, "poise": 10.0, "multi": false, "cut": Vector3(1.0, 0.25, 0.0), "lunge": 2.2, "pose": "slash_lr"},
+			{"name": "Pierce", "damage": 11.0, "hits": [0.15], "duration": 0.38, "range": 2.7, "arc": 50.0,
+				"stamina": 10.0, "poise": 12.0, "multi": false, "thrust": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 3.5, "pose": "thrust"},
+			{"name": "Rising Cut", "damage": 12.0, "hits": [0.15], "duration": 0.4, "range": 2.5, "arc": 90.0,
+				"stamina": 10.0, "poise": 16.0, "multi": false, "cut": Vector3(0.2, 1.0, 0.0), "lunge": 2.2, "pose": "rising"},
+			{"name": "Finishing Cut", "damage": 19.0, "hits": [0.24], "duration": 0.62, "range": 2.7, "arc": 100.0,
+				"stamina": 13.0, "poise": 30.0, "multi": false, "cut": Vector3(-0.25, -1.0, 0.0), "lunge": 3.5, "pose": "overhead"},
+		],
+		"special": {"name": "Heavy Strike", "damage": 28.0, "hits": [0.4], "duration": 0.82, "range": 2.8, "arc": 120.0,
+			"stamina": 22.0, "poise": 40.0, "multi": false, "cut": Vector3(0.35, -1.0, 0.0), "lunge": 2.5, "pose": "heavy", "scale": "str"},
+		"arts": [
+			{"id": "rising_arc", "name": "Rising Arc", "charge": 0.6, "desc": "A fast upward cut that launches into the next swing.",
+				"damage": 30.0, "hits": [0.14], "duration": 0.5, "range": 2.8, "arc": 90.0, "stamina": 10.0, "poise": 35.0,
+				"multi": false, "cut": Vector3(0.2, 1.0, 0.0), "lunge": 3.0, "pose": "rising"},
+			{"id": "lancers_line", "name": "Lancer's Line", "charge": 1.2, "desc": "Dash forward and drive the blade straight through.",
+				"damage": 42.0, "hits": [0.24], "duration": 0.62, "range": 3.4, "arc": 40.0, "stamina": 14.0, "poise": 40.0,
+				"multi": false, "thrust": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 14.0, "lunge_time": 0.26, "pose": "thrust"},
+			{"id": "gale_wheel", "name": "Gale Wheel", "charge": 1.8, "desc": "Three spinning cuts all around you. Multi-hit: cannot be parried.",
+				"damage": 16.0, "hits": [0.18, 0.36, 0.54], "duration": 0.8, "range": 3.0, "arc": 360.0, "stamina": 18.0, "poise": 18.0,
+				"multi": true, "cut": Vector3(-1.0, 0.0, 0.0), "lunge": 1.0, "pose": "spin"},
+			{"id": "starfall_cleave", "name": "Starfall Cleave", "charge": 2.5, "desc": "Leap and bring the sword down like a falling star.",
+				"damage": 70.0, "hits": [0.55], "duration": 1.0, "range": 3.4, "arc": 160.0, "stamina": 20.0, "poise": 80.0,
+				"multi": false, "cut": Vector3(0.0, -1.0, 0.0), "lunge": 4.0, "lunge_time": 0.5, "pose": "leap"},
+		],
 	},
-	"light2": {
-		"name": "Return Slash", "damage": 11.0, "hits": [0.16], "duration": 0.42, "range": 2.4,
-		"arc": 110.0, "stamina": 12.0, "poise": 12.0, "multi": false,
-		"cut": Vector3(1.0, 0.25, 0.0), "lunge": 2.0, "pose": "slash_lr",
+	"dagger": {
+		"name": "Dagger", "scale": "dex", "item": "Iron Dagger",
+		"light": [
+			{"name": "Flick", "damage": 7.0, "hits": [0.1], "duration": 0.26, "range": 1.9, "arc": 100.0,
+				"stamina": 6.0, "poise": 6.0, "multi": false, "cut": Vector3(-1.0, -0.2, 0.0), "lunge": 2.6, "pose": "slash_rl"},
+			{"name": "Flick Back", "damage": 7.0, "hits": [0.1], "duration": 0.26, "range": 1.9, "arc": 100.0,
+				"stamina": 6.0, "poise": 6.0, "multi": false, "cut": Vector3(1.0, 0.2, 0.0), "lunge": 2.6, "pose": "slash_lr"},
+			{"name": "Jab", "damage": 8.0, "hits": [0.1], "duration": 0.27, "range": 2.0, "arc": 50.0,
+				"stamina": 6.0, "poise": 6.0, "multi": false, "thrust": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 3.5, "pose": "thrust"},
+			{"name": "Hook", "damage": 8.0, "hits": [0.1], "duration": 0.28, "range": 1.9, "arc": 100.0,
+				"stamina": 6.0, "poise": 8.0, "multi": false, "cut": Vector3(0.3, 1.0, 0.0), "lunge": 2.6, "pose": "rising"},
+			{"name": "Twin Sting", "damage": 7.0, "hits": [0.12, 0.24], "duration": 0.42, "range": 2.0, "arc": 80.0,
+				"stamina": 9.0, "poise": 10.0, "multi": true, "cut": Vector3(-1.0, -0.4, 0.0), "lunge": 3.0, "pose": "flurry"},
+		],
+		"special": {"name": "Vital Stab", "damage": 17.0, "hits": [0.22], "duration": 0.55, "range": 2.0, "arc": 45.0,
+			"stamina": 16.0, "poise": 20.0, "multi": false, "thrust": true, "always_crit": true, "backstab": 2.0,
+			"cut": Vector3(0.0, 0.0, -1.0), "lunge": 5.0, "pose": "thrust", "scale": "dex"},
+		"arts": [
+			{"id": "viper_rush", "name": "Viper Rush", "charge": 0.5, "desc": "Lunge in with three quick stabs. Multi-hit.",
+				"damage": 9.0, "hits": [0.1, 0.2, 0.3], "duration": 0.48, "range": 2.4, "arc": 50.0, "stamina": 10.0, "poise": 12.0,
+				"multi": true, "thrust": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 9.0, "lunge_time": 0.2, "pose": "flurry"},
+			{"id": "shade_cut", "name": "Shade Cut", "charge": 1.0, "desc": "Slip past the target, cutting as you go.",
+				"damage": 28.0, "hits": [0.16], "duration": 0.45, "range": 2.4, "arc": 120.0, "stamina": 12.0, "poise": 20.0,
+				"multi": false, "cut": Vector3(-1.0, 0.0, 0.0), "lunge": 16.0, "lunge_time": 0.22, "pose": "slash_rl"},
+			{"id": "thousand_fangs", "name": "Thousand Fangs", "charge": 1.6, "desc": "Five strikes in a blur. Multi-hit.",
+				"damage": 8.0, "hits": [0.1, 0.18, 0.26, 0.34, 0.42], "duration": 0.62, "range": 2.2, "arc": 100.0, "stamina": 16.0,
+				"poise": 8.0, "multi": true, "cut": Vector3(1.0, -0.3, 0.0), "lunge": 1.5, "pose": "flurry"},
+			{"id": "heartseeker", "name": "Heartseeker", "charge": 2.2, "desc": "One perfect thrust. Always a critical hit.",
+				"damage": 48.0, "hits": [0.3], "duration": 0.7, "range": 2.6, "arc": 35.0, "stamina": 16.0, "poise": 50.0,
+				"multi": false, "thrust": true, "always_crit": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 6.0, "pose": "thrust"},
+		],
 	},
-	"light3": {
-		"name": "Finishing Cut", "damage": 16.0, "hits": [0.22], "duration": 0.58, "range": 2.6,
-		"arc": 80.0, "stamina": 14.0, "poise": 22.0, "multi": false,
-		"cut": Vector3(-0.25, -1.0, 0.0), "lunge": 3.0, "pose": "overhead",
-	},
-	"heavy": {
-		"name": "Heavy Strike", "damage": 28.0, "hits": [0.42], "duration": 0.85, "range": 2.8,
-		"arc": 120.0, "stamina": 24.0, "poise": 40.0, "multi": false,
-		"cut": Vector3(0.35, -1.0, 0.0), "lunge": 2.5, "pose": "heavy",
+	"greatsword": {
+		"name": "Greatsword", "scale": "str", "item": "Iron Greatsword",
+		"light": [
+			{"name": "Cleave", "damage": 18.0, "hits": [0.3], "duration": 0.66, "range": 3.1, "arc": 140.0,
+				"stamina": 15.0, "poise": 28.0, "multi": false, "cut": Vector3(-1.0, -0.4, 0.0), "lunge": 2.0, "pose": "slash_rl"},
+			{"name": "Back Cleave", "damage": 18.0, "hits": [0.3], "duration": 0.66, "range": 3.1, "arc": 140.0,
+				"stamina": 15.0, "poise": 28.0, "multi": false, "cut": Vector3(1.0, 0.3, 0.0), "lunge": 2.0, "pose": "slash_lr"},
+			{"name": "Hew", "damage": 21.0, "hits": [0.34], "duration": 0.7, "range": 3.2, "arc": 90.0,
+				"stamina": 16.0, "poise": 34.0, "multi": false, "cut": Vector3(-0.2, -1.0, 0.0), "lunge": 2.2, "pose": "overhead"},
+			{"name": "Upheaval", "damage": 21.0, "hits": [0.3], "duration": 0.7, "range": 3.1, "arc": 100.0,
+				"stamina": 16.0, "poise": 34.0, "multi": false, "cut": Vector3(0.2, 1.0, 0.0), "lunge": 2.0, "pose": "rising"},
+			{"name": "Ruin", "damage": 32.0, "hits": [0.46], "duration": 0.95, "range": 3.3, "arc": 150.0,
+				"stamina": 20.0, "poise": 60.0, "multi": false, "cut": Vector3(0.3, -1.0, 0.0), "lunge": 3.0, "pose": "heavy"},
+		],
+		"special": {"name": "Earthsplitter", "damage": 46.0, "hits": [0.6], "duration": 1.15, "range": 3.4, "arc": 160.0,
+			"stamina": 28.0, "poise": 90.0, "multi": false, "cut": Vector3(0.0, -1.0, 0.0), "lunge": 3.0, "lunge_time": 0.5,
+			"pose": "leap", "scale": "str"},
+		"arts": [
+			{"id": "iron_wake", "name": "Iron Wake", "charge": 0.8, "desc": "A wide sweeping cut that clears space.",
+				"damage": 34.0, "hits": [0.3], "duration": 0.7, "range": 3.6, "arc": 220.0, "stamina": 14.0, "poise": 50.0,
+				"multi": false, "cut": Vector3(-1.0, 0.0, 0.0), "lunge": 1.0, "pose": "slash_rl"},
+			{"id": "bulwark_break", "name": "Bulwark Break", "charge": 1.4, "desc": "An overhead blow that smashes guards.",
+				"damage": 55.0, "hits": [0.42], "duration": 0.9, "range": 3.2, "arc": 90.0, "stamina": 18.0, "poise": 90.0,
+				"multi": false, "guard_break": true, "cut": Vector3(0.0, -1.0, 0.0), "lunge": 3.0, "pose": "heavy"},
+			{"id": "tempest_reaver", "name": "Tempest Reaver", "charge": 2.0, "desc": "Spin twice with the blade out. Multi-hit.",
+				"damage": 26.0, "hits": [0.3, 0.6], "duration": 1.0, "range": 3.6, "arc": 360.0, "stamina": 22.0, "poise": 40.0,
+				"multi": true, "cut": Vector3(-1.0, 0.0, 0.0), "lunge": 1.0, "pose": "spin"},
+			{"id": "titans_fall", "name": "Titan's Fall", "charge": 2.8, "desc": "Leap high and crash down on everything below.",
+				"damage": 95.0, "hits": [0.65], "duration": 1.2, "range": 4.0, "arc": 360.0, "stamina": 24.0, "poise": 120.0,
+				"multi": false, "cut": Vector3(0.0, -1.0, 0.0), "lunge": 4.0, "lunge_time": 0.55, "pose": "leap"},
+		],
 	},
 }
 
-## Arts (charged sword skills) for the one-handed sword. Slot 1 to 4.
-const ARTS := [
-	{
-		"id": "rising_arc", "name": "Rising Arc", "charge": 0.6,
-		"desc": "A fast upward cut that launches into the next swing.",
-		"damage": 30.0, "hits": [0.14], "duration": 0.5, "range": 2.8, "arc": 90.0,
-		"stamina": 10.0, "poise": 35.0, "multi": false,
-		"cut": Vector3(0.2, 1.0, 0.0), "lunge": 3.0, "pose": "rising",
-	},
-	{
-		"id": "lancers_line", "name": "Lancer's Line", "charge": 1.2,
-		"desc": "Dash forward and drive the blade straight through.",
-		"damage": 42.0, "hits": [0.24], "duration": 0.62, "range": 3.4, "arc": 40.0,
-		"stamina": 14.0, "poise": 40.0, "multi": false, "thrust": true,
-		"cut": Vector3(0.0, 0.0, -1.0), "lunge": 14.0, "lunge_time": 0.26, "pose": "thrust",
-	},
-	{
-		"id": "gale_wheel", "name": "Gale Wheel", "charge": 1.8,
-		"desc": "Three spinning cuts all around you. Multi-hit: cannot be parried.",
-		"damage": 16.0, "hits": [0.18, 0.36, 0.54], "duration": 0.8, "range": 3.0, "arc": 360.0,
-		"stamina": 18.0, "poise": 18.0, "multi": true,
-		"cut": Vector3(-1.0, 0.0, 0.0), "lunge": 1.0, "pose": "spin",
-	},
-	{
-		"id": "starfall_cleave", "name": "Starfall Cleave", "charge": 2.5,
-		"desc": "Leap and bring the sword down like a falling star.",
-		"damage": 70.0, "hits": [0.55], "duration": 1.0, "range": 3.4, "arc": 160.0,
-		"stamina": 20.0, "poise": 80.0, "multi": false,
-		"cut": Vector3(0.0, -1.0, 0.0), "lunge": 4.0, "lunge_time": 0.5, "pose": "leap",
-	},
-]
+const WEAPON_ORDER := ["sword", "dagger", "greatsword"]
+
+## Starting traits. A trait belongs to the account, not the character.
+const TRAITS := {
+	"affinity_sword": {"name": "Sword Affinity", "desc": "One-handed swords deal 15% more damage."},
+	"affinity_dagger": {"name": "Dagger Affinity", "desc": "Daggers deal 15% more damage."},
+	"affinity_greatsword": {"name": "Greatsword Affinity", "desc": "Greatswords deal 15% more damage."},
+	"jack": {"name": "Jack of All Trades", "desc": "Every weapon deals 6% more damage."},
+	"monster_hunter": {"name": "Monster Hunter", "desc": "20% more damage to mobs and bosses, none against players."},
+	"twin_blades": {"name": "Twin Blades", "desc": "Wield a second sword: sword hits deal 12% more. Full dual-wield moves come later."},
+	"twin_fangs": {"name": "Twin Fangs", "desc": "Wield a second dagger: dagger hits deal 12% more. Full dual-wield moves come later."},
+	"deadeye": {"name": "Deadeye", "desc": "Guns become truly strong in your hands. (Guns arrive in a later phase.)"},
+	"born_angler": {"name": "Born Angler", "desc": "Better fishing and gathering. (Life skills arrive in phase 4.)"},
+	"silver_tongue": {"name": "Silver Tongue", "desc": "Better shop prices. (Markets arrive in phase 4.)"},
+}
+const TRAIT_ORDER := ["affinity_sword", "affinity_dagger", "affinity_greatsword", "jack", "monster_hunter",
+	"twin_blades", "twin_fangs", "deadeye", "born_angler", "silver_tongue"]
+
+## Sigils: extremely rare, one per character, lost on death.
+const SIGILS := {
+	"floorbreaker": {"name": "Floorbreaker", "desc": "+25% damage to bosses.", "how": "Be part of the first party on a Shard to clear a floor."},
+	"stillwater": {"name": "Stillwater", "desc": "A perfect parry slows nearby enemies for 1 second.", "how": "Land 500 perfect parries with one character."},
+	"lantern_heart": {"name": "Lantern Heart", "desc": "Players near you regenerate 1% HP per second.", "how": "A rare boss drop."},
+	"skyrend": {"name": "Skyrend", "desc": "Arts can be released mid-air and cost no stamina there.", "how": "A rare boss drop."},
+}
+const SIGIL_BOSS_DROP := 0.005
+const STILLWATER_PARRIES := 500
+
+## Stats: each level grants STAT_POINTS_PER_LEVEL to spend freely.
+const STAT_POINTS_PER_LEVEL := 3
+const STAT_INFO := {
+	"str": {"name": "STR", "desc": "Heavy weapon and R-attack damage, block strength."},
+	"agi": {"name": "AGI", "desc": "Move speed, dodge distance, stamina regen."},
+	"vit": {"name": "VIT", "desc": "Max HP."},
+	"dex": {"name": "DEX", "desc": "Light weapon damage, crit chance, parry window."},
+}
+const STAT_ORDER := ["str", "agi", "vit", "dex"]
 
 ## Mob kinds. Attacks hit 20 to 40% of a fair-level player's HP.
 const MOBS := {
@@ -177,8 +262,30 @@ func _ready() -> void:
 	_setup_input()
 
 
-func max_hp_for_level(level: int) -> float:
-	return PLAYER_BASE_HP + PLAYER_HP_PER_LEVEL * float(level - 1)
+func max_hp_for_level(level: int, vit := 0) -> float:
+	return PLAYER_BASE_HP + PLAYER_HP_PER_LEVEL * float(level - 1) + 8.0 * float(vit)
+
+
+func weapon(kind: String) -> Dictionary:
+	return WEAPONS.get(kind, WEAPONS["sword"])
+
+
+func arts(kind: String) -> Array:
+	return weapon(kind).arts
+
+
+## Attack keys: "l0".."l4" light combo, "sp" the R attack, "a0".."a3" Arts.
+func attack_def(kind: String, key: String) -> Dictionary:
+	var w := weapon(kind)
+	if key == "sp":
+		return w.special
+	if key.length() == 2 and key[1].is_valid_int():
+		var i := int(key[1])
+		if key[0] == "l" and i < 5:
+			return w.light[i]
+		if key[0] == "a" and i < 4:
+			return w.arts[i]
+	return {}
 
 
 func xp_to_next(level: int) -> int:
@@ -195,7 +302,9 @@ func _setup_input() -> void:
 	_key("move_back", [KEY_S, KEY_DOWN])
 	_key("move_left", [KEY_A, KEY_LEFT])
 	_key("move_right", [KEY_D, KEY_RIGHT])
-	_key("dodge", [KEY_SPACE])
+	_key("jump", [KEY_SPACE])
+	_key("heavy", [KEY_R])
+	_key("block", [KEY_F])
 	_key("sprint", [KEY_SHIFT])
 	_key("walk", [KEY_CTRL])
 	_key("art_1", [KEY_1])
@@ -206,10 +315,11 @@ func _setup_input() -> void:
 	_key("lens", [KEY_TAB])
 	_key("release_mouse", [KEY_ESCAPE])
 	_mouse("attack", MOUSE_BUTTON_LEFT)
-	_mouse("block", MOUSE_BUTTON_RIGHT)
 	_mouse("lock_on", MOUSE_BUTTON_MIDDLE)
 	# Controller
 	_joy_button("dodge", JOY_BUTTON_B)
+	_joy_button("jump", JOY_BUTTON_A)
+	_joy_button("heavy", JOY_BUTTON_Y)
 	_joy_button("attack", JOY_BUTTON_X)
 	_joy_button("lock_on", JOY_BUTTON_RIGHT_STICK)
 	_joy_button("lens", JOY_BUTTON_START)
@@ -219,6 +329,7 @@ func _setup_input() -> void:
 	_joy_button("art_3", JOY_BUTTON_DPAD_DOWN)
 	_joy_button("art_4", JOY_BUTTON_DPAD_LEFT)
 	_joy_axis("block", JOY_AXIS_TRIGGER_LEFT, 1.0)
+	_joy_button("block", JOY_BUTTON_LEFT_SHOULDER)
 	_joy_axis("move_forward", JOY_AXIS_LEFT_Y, -1.0)
 	_joy_axis("move_back", JOY_AXIS_LEFT_Y, 1.0)
 	_joy_axis("move_left", JOY_AXIS_LEFT_X, -1.0)
@@ -305,3 +416,92 @@ func _box(bg: Color, border: Color, bw: int) -> StyleBoxFlat:
 	sb.content_margin_bottom = 6
 	sb.anti_aliasing = true
 	return sb
+
+
+# ---------------------------------------------------------------- character looks
+
+const HAIR_STYLES := ["Short Spikes", "Long Straight", "High Ponytail", "Bob", "Twin Tails", "Swept Back"]
+const EYE_SHAPES := ["Round", "Sharp", "Soft"]
+const OUTFITS := ["Long Coat", "Tunic", "Light Armour"]
+const SKIN_TONES := ["#ffe3d0", "#f7d2b8", "#e8b896", "#c99372", "#9c6b4e", "#6e4a36"]
+const HAIR_SWATCHES := ["#2b2733", "#f0d28a", "#d9dfee", "#8e5bb8", "#c8473f", "#5a3a2a", "#3f6fb3", "#7ad0c2", "#f3a6c8", "#101012"]
+const EYE_SWATCHES := ["#3f8ad9", "#c25a2e", "#5fbf72", "#9a66e6", "#d9a93a", "#d94a5b", "#5ad6e0", "#6b6b78"]
+const CLOTH_SWATCHES := ["#283352", "#9e2833", "#38603f", "#e6e6ef", "#2a2a30", "#6a4a8c", "#c48a3a", "#3a7fa0"]
+
+const LOOK_PRESETS := [
+	{"name": "Swordsman", "height": 0.55, "build": 0.5, "head": 0.5, "eye_size": 0.5, "eye_shape": 1, "hair_style": 0,
+		"hair_color": "#2b2733", "hair_color2": "#3f6fb3", "hair_gradient": false, "skin": "#ffe3d0",
+		"eye_l": "#3f8ad9", "eye_r": "#3f8ad9", "outfit": 0, "outfit_color": "#283352", "trim_color": "#e6e6ef"},
+	{"name": "Duelist", "height": 0.45, "build": 0.35, "head": 0.55, "eye_size": 0.7, "eye_shape": 0, "hair_style": 2,
+		"hair_color": "#f0d28a", "hair_color2": "#f3a6c8", "hair_gradient": true, "skin": "#f7d2b8",
+		"eye_l": "#c25a2e", "eye_r": "#c25a2e", "outfit": 1, "outfit_color": "#9e2833", "trim_color": "#e6e6ef"},
+	{"name": "Ranger", "height": 0.6, "build": 0.55, "head": 0.45, "eye_size": 0.45, "eye_shape": 2, "hair_style": 5,
+		"hair_color": "#d9dfee", "hair_color2": "#7ad0c2", "hair_gradient": true, "skin": "#e8b896",
+		"eye_l": "#5fbf72", "eye_r": "#5fbf72", "outfit": 2, "outfit_color": "#38603f", "trim_color": "#c48a3a"},
+	{"name": "Mystic", "height": 0.4, "build": 0.4, "head": 0.6, "eye_size": 0.8, "eye_shape": 0, "hair_style": 4,
+		"hair_color": "#8e5bb8", "hair_color2": "#f3a6c8", "hair_gradient": true, "skin": "#ffe3d0",
+		"eye_l": "#9a66e6", "eye_r": "#5ad6e0", "outfit": 0, "outfit_color": "#e6e6ef", "trim_color": "#6a4a8c"},
+	{"name": "Vanguard", "height": 0.75, "build": 0.85, "head": 0.4, "eye_size": 0.35, "eye_shape": 1, "hair_style": 3,
+		"hair_color": "#c8473f", "hair_color2": "#101012", "hair_gradient": false, "skin": "#c99372",
+		"eye_l": "#d9a93a", "eye_r": "#d9a93a", "outfit": 2, "outfit_color": "#2a2a30", "trim_color": "#c48a3a"},
+]
+
+
+func default_look() -> Dictionary:
+	return (LOOK_PRESETS[0] as Dictionary).duplicate()
+
+
+func random_look(rng: RandomNumberGenerator = null) -> Dictionary:
+	if rng == null:
+		rng = RandomNumberGenerator.new()
+		rng.randomize()
+	var hair: String = HAIR_SWATCHES[rng.randi() % HAIR_SWATCHES.size()]
+	var eye: String = EYE_SWATCHES[rng.randi() % EYE_SWATCHES.size()]
+	return {"height": rng.randf(), "build": rng.randf(), "head": rng.randf(), "eye_size": rng.randf(),
+		"eye_shape": rng.randi() % EYE_SHAPES.size(), "hair_style": rng.randi() % HAIR_STYLES.size(),
+		"hair_color": hair, "hair_color2": HAIR_SWATCHES[rng.randi() % HAIR_SWATCHES.size()],
+		"hair_gradient": rng.randf() < 0.35, "skin": SKIN_TONES[rng.randi() % SKIN_TONES.size()],
+		"eye_l": eye, "eye_r": eye if rng.randf() > 0.1 else EYE_SWATCHES[rng.randi() % EYE_SWATCHES.size()],
+		"outfit": rng.randi() % OUTFITS.size(), "outfit_color": CLOTH_SWATCHES[rng.randi() % CLOTH_SWATCHES.size()],
+		"trim_color": CLOTH_SWATCHES[rng.randi() % CLOTH_SWATCHES.size()]}
+
+
+## Fill any missing keys (older saves, network data) from the default look.
+func sanitize_look(look: Dictionary) -> Dictionary:
+	var out := default_look()
+	out.erase("name")
+	for k in out.keys():
+		if look.has(k):
+			out[k] = look[k]
+	for k in ["height", "build", "head", "eye_size"]:
+		out[k] = clampf(float(out[k]), 0.0, 1.0)
+	out.eye_shape = clampi(int(out.eye_shape), 0, EYE_SHAPES.size() - 1)
+	out.hair_style = clampi(int(out.hair_style), 0, HAIR_STYLES.size() - 1)
+	out.outfit = clampi(int(out.outfit), 0, OUTFITS.size() - 1)
+	out.hair_gradient = bool(out.hair_gradient)
+	for k in ["hair_color", "hair_color2", "skin", "eye_l", "eye_r", "outfit_color", "trim_color"]:
+		var v := str(out[k])
+		out[k] = v if Color.html_is_valid(v) else str(default_look()[k])
+	for k in ["pants", "boots", "accent"]:
+		if look.has(k) and Color.html_is_valid(str(look[k])):
+			out[k] = str(look[k])
+	return out
+
+
+## Mobs reuse the body builder through a palette turned into a look.
+func look_from_palette(key: String) -> Dictionary:
+	var p: Dictionary = PALETTES[key]
+	var l := default_look()
+	l.skin = p.skin.to_html(false)
+	l.hair_color = p.hair.to_html(false)
+	l.outfit_color = p.coat.to_html(false)
+	l.trim_color = p.trim.to_html(false)
+	l.eye_l = p.eyes.to_html(false)
+	l.eye_r = p.eyes.to_html(false)
+	l.eye_shape = 1
+	l.hair_style = 3
+	l.build = 0.6
+	l["pants"] = p.pants.to_html(false)
+	l["boots"] = p.boots.to_html(false)
+	l["accent"] = p.accent.to_html(false)
+	return l

@@ -10,12 +10,26 @@ uniform float rim_strength : hint_range(0.0, 1.0) = 0.25;
 uniform vec4 emission : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform float emission_energy = 1.0;
 uniform float band_softness : hint_range(0.001, 0.2) = 0.03;
+// Optional two-tone gradient (hair): mixes toward albedo2 from grad_top down to grad_bottom (object space).
+uniform vec4 albedo2 : source_color = vec4(1.0);
+uniform float gradient = 0.0;
+uniform float grad_top = 0.1;
+uniform float grad_bottom = -0.3;
+// Hit flash: a white flash when this body takes a hit.
+uniform float flash = 0.0;
+
+varying float local_y;
+
+void vertex() {
+	local_y = VERTEX.y;
+}
 
 void fragment() {
-	ALBEDO = albedo.rgb;
+	float g = gradient * smoothstep(grad_top, grad_bottom, local_y);
+	ALBEDO = mix(albedo.rgb, albedo2.rgb, g);
 	ROUGHNESS = 1.0;
 	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
-	EMISSION = emission.rgb * emission_energy + rim_color.rgb * albedo.rgb * rim * rim_strength;
+	EMISSION = emission.rgb * emission_energy + rim_color.rgb * ALBEDO * rim * rim_strength + vec3(flash);
 }
 
 void light() {

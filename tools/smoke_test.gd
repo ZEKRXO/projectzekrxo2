@@ -20,7 +20,8 @@ func _start() -> void:
 	profile.path = "user://profile_smoke_test.json"   # never touch the real profile
 	profile.character = {}
 	profile.fallen = []
-	profile.create_character("Tester")
+	profile.trait_id = "monster_hunter"
+	profile.create_character("Tester", {}, "sword")
 	root.get_node("Net").host(24690)
 
 
@@ -62,11 +63,34 @@ func _process(_delta: float) -> bool:
 			var hp0: float = husk.hp
 			var swings := 0
 			while not husk.dead and swings < 60:
-				_world.resolve_attack(p, root.get_node("GameData").PLAYER_ATTACKS["heavy"])
+				_world.resolve_attack(p, root.get_node("GameData").attack_def("sword", "sp"))
 				swings += 1
 			_check(husk.hp < hp0, "player damages husk")
 			_check(husk.dead, "husk dies after %d heavy hits" % swings)
 			_check(p.xp > 0 or p.level > 1, "xp awarded (%d)" % p.xp)
+			var gd := root.get_node("GameData")
+			for w in ["sword", "dagger", "greatsword"]:
+				var ok := true
+				for k in ["l0", "l1", "l2", "l3", "l4", "sp", "a0", "a1", "a2", "a3"]:
+					ok = ok and not gd.attack_def(w, k).is_empty()
+				_check(ok, "%s has a 5-hit combo, R attack and 4 Arts" % w)
+			_check(p.trait_id == "monster_hunter" and p.damage_mult({}, husk) > 1.19, "trait boosts damage vs mobs")
+			# Stat points: level up and spend one on VIT
+			_world._give_xp(p, 200)
+			_check(p.level >= 2 and p.stat_points >= 3, "level up grants stat points (%d)" % p.stat_points)
+			var hp_before: float = p.max_hp
+			p.srv_add_stat("vit")
+			_check(p.stat("vit") == 1 and p.max_hp > hp_before, "VIT raises max HP")
+			# Floorbreaker for the first Warden clear on this Shard
+			_world.shard_state_path = "user://shard_state_smoke_test.json"
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(_world.shard_state_path))
+			var boss = null
+			for m in _world.mobs():
+				if m.is_boss:
+					boss = m
+			boss.contributors[p.peer_id] = 1.0
+			_world._kill(boss, p)
+			_check(p.sigil == "floorbreaker", "first boss clear awards Floorbreaker")
 			# Parry: a single-hit mob attack against a parrying player does nothing.
 			var husk2 = null
 			for m in _world.mobs():

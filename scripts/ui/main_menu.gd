@@ -2,7 +2,11 @@ extends Control
 ## Title screen: create or continue a character, host or join a Shard, and
 ## read the Fallen wall.
 
-var _name_edit: LineEdit
+const CreatorScript := preload("res://scripts/ui/creator.gd")
+
+var _slot_buttons: Array[Button] = []
+var _col: VBoxContainer
+var _creator: Control
 var _ip_edit: LineEdit
 var _port_edit: LineEdit
 var _status: Label
@@ -27,14 +31,19 @@ func _ready() -> void:
 	col.custom_minimum_size = Vector2(380, 0)
 	add_child(col)
 
+	_col = col
 	_char_label = Label.new()
-	_char_label.add_theme_font_size_override("font_size", 22)
+	_char_label.add_theme_font_size_override("font_size", 18)
+	_char_label.text = "Character slots"
 	col.add_child(_char_label)
-	_name_edit = LineEdit.new()
-	_name_edit.placeholder_text = "Name your character"
-	_name_edit.max_length = 16
-	_name_edit.custom_minimum_size = Vector2(380, 46)
-	col.add_child(_name_edit)
+	for i in Profile.SLOTS:
+		var b := Button.new()
+		b.toggle_mode = true
+		b.custom_minimum_size = Vector2(380, 52)
+		b.add_theme_font_size_override("font_size", 19)
+		b.pressed.connect(_on_slot.bind(i))
+		col.add_child(b)
+		_slot_buttons.append(b)
 
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
@@ -74,26 +83,47 @@ func _button(parent: Control, text: String, cb: Callable) -> void:
 
 
 func _refresh_character() -> void:
-	if Profile.has_character():
-		var c := Profile.character
-		_char_label.text = "Continue as %s  ·  Lv %d" % [c.name, int(c.level)]
-		_name_edit.visible = false
-	else:
-		_char_label.text = "New character (one life only)"
-		_name_edit.visible = true
+	for i in _slot_buttons.size():
+		var c: Dictionary = Profile.slots[i]
+		var b := _slot_buttons[i]
+		if c.is_empty():
+			b.text = "Slot %d  ·  Empty  ·  Create" % (i + 1)
+		else:
+			b.text = "%s  ·  Lv %d  ·  %s" % [c.name, int(c.level), GameData.weapon(c.weapon).name]
+		b.set_pressed_no_signal(i == Profile.active_slot)
+
+
+func _on_slot(i: int) -> void:
+	Profile.active_slot = i
+	Profile.save_profile()
+	_refresh_character()
+	if not Profile.has_character():
+		_open_creator()
+
+
+func _open_creator() -> void:
+	_col.visible = false
+	_creator = CreatorScript.new()
+	_creator.allow_cancel = true
+	add_child(_creator)
+	_creator.finished.connect(_close_creator)
+	_creator.cancelled.connect(_close_creator)
+
+
+func _close_creator() -> void:
+	if _creator:
+		_creator.queue_free()
+		_creator = null
+	_col.visible = true
+	_refresh_character()
 
 
 func _ensure_character() -> bool:
 	if Profile.has_character():
 		return true
-	var n := _name_edit.text.strip_edges()
-	if n.is_empty():
-		_status.text = "Give your character a name first."
-		_name_edit.grab_focus()
-		return false
-	Profile.create_character(n)
-	_refresh_character()
-	return true
+	_status.text = "Create a character in this slot first."
+	_open_creator()
+	return false
 
 
 func _save_address() -> void:
@@ -125,6 +155,8 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
+	if _creator:
+		return
 	var s := size
 	# Sky gradient
 	var top := Color(0.2, 0.36, 0.66)

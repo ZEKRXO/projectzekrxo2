@@ -258,7 +258,7 @@ func _draw_arts(c: Control, p: Player, size: Vector2) -> void:
 	var cy := size.y - 70.0
 	c.draw_style_box(_panel_box(Color(0.08, 0.1, 0.14, 0.45), 30), Rect2(cx - r - 18, cy - r - 12, gap * 3 + r * 2 + 36, r * 2 + 44))
 	for i in 4:
-		var art: Dictionary = GameData.ARTS[i]
+		var art: Dictionary = p.arts()[i]
 		var center := Vector2(cx + gap * i, cy)
 		var need: float = art.charge
 		var ch: float = p.art_charge[i] / need
@@ -343,10 +343,10 @@ func _draw_lock(c: Control, p: Player) -> void:
 
 
 func _draw_help(c: Control, size: Vector2) -> void:
-	var lines := ["WASD move  ·  Shift sprint  ·  Space dodge", "LMB slash (hold: heavy)  ·  RMB block, tap on impact to parry",
+	var lines := ["WASD move  ·  Space jump  ·  Shift tap dodge, hold sprint", "LMB 5-hit combo  ·  R heavy / crit  ·  F block, tap to parry",
 		"Hold 1-4 charge Art, release when full  ·  Q / MMB lock on", "Tab the Lens  ·  Esc free mouse  ·  F1 hide help"]
 	var y := size.y - 24.0 - lines.size() * 20
-	c.draw_style_box(_panel_box(Color(0.08, 0.1, 0.14, 0.45), 10), Rect2(18, y - 20, 430, lines.size() * 20 + 12))
+	c.draw_style_box(_panel_box(Color(0.08, 0.1, 0.14, 0.45), 10), Rect2(18, y - 20, 470, lines.size() * 20 + 12))
 	for l in lines:
 		c.draw_string(_font(false), Vector2(28, y), l, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.75))
 		y += 20

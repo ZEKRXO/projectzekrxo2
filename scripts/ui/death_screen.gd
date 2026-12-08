@@ -8,9 +8,10 @@ var _cause := ""
 var _memorial := {}
 var _shards: Array = []
 var _form: VBoxContainer
-var _name_edit: LineEdit
 var _title := ""
 var _dying := false
+var _creator: Control
+const CreatorScript := preload("res://scripts/ui/creator.gd")
 
 
 func _ready() -> void:
@@ -22,23 +23,11 @@ func _ready() -> void:
 	_form.add_theme_constant_override("separation", 12)
 	_form.visible = false
 	add_child(_form)
-	var l := Label.new()
-	l.text = "Name your new character"
-	l.add_theme_font_size_override("font_size", 22)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_form.add_child(l)
-	_name_edit = LineEdit.new()
-	_name_edit.max_length = 16
-	_name_edit.custom_minimum_size = Vector2(320, 44)
-	_name_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_name_edit.add_theme_font_size_override("font_size", 22)
-	_name_edit.text_submitted.connect(func(_t: String): _begin_new_life())
-	_form.add_child(_name_edit)
 	var b := Button.new()
 	b.text = "Begin a new life"
-	b.custom_minimum_size = Vector2(320, 46)
+	b.custom_minimum_size = Vector2(320, 50)
 	b.add_theme_font_size_override("font_size", 22)
-	b.pressed.connect(_begin_new_life)
+	b.pressed.connect(_open_creator)
 	_form.add_child(b)
 	var leave := Button.new()
 	leave.text = "Leave Shard"
@@ -76,20 +65,27 @@ func show_new_life(after_death: bool) -> void:
 	_title = "" if not after_death else _title
 	_t = 4.0
 	_form.visible = true
-	_name_edit.grab_focus()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
-func _begin_new_life() -> void:
-	var n := _name_edit.text.strip_edges()
-	if n.is_empty():
-		_name_edit.placeholder_text = "Enter a name"
-		return
-	Profile.create_character(n)
+func _open_creator() -> void:
+	_form.visible = false
+	_creator = CreatorScript.new()
+	_creator.allow_cancel = true
+	add_child(_creator)
+	_creator.finished.connect(_on_created)
+	_creator.cancelled.connect(func():
+		_creator.queue_free()
+		_creator = null
+		_form.visible = true)
+
+
+func _on_created() -> void:
+	_creator.queue_free()
+	_creator = null
 	visible = false
 	_form.visible = false
 	_dying = false
-	_name_edit.text = ""
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	hud.world.request_new_life()
 
@@ -102,14 +98,15 @@ func _process(delta: float) -> void:
 		s.p += s.v * delta
 		s.v.y += 520 * delta
 		s.r += s.w * delta
-	if _dying and _t > 3.2 and not _form.visible:
+	if _dying and _t > 3.2 and not _form.visible and _creator == null:
 		_form.visible = true
-		_name_edit.grab_focus()
 	_form.position = Vector2(size.x * 0.5 - 160, size.y * 0.58)
 	queue_redraw()
 
 
 func _draw() -> void:
+	if _creator:
+		return
 	var f: Font = GameData.font_bold
 	var fr: Font = GameData.font_regular
 	if not _dying and _title == "":
