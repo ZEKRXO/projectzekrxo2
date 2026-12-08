@@ -96,37 +96,37 @@ func build(new_look: Dictionary, weapon := "sword", with_offhand := false) -> vo
 	var accent := Mats.toon(accent_c, true, 0.01, accent_c * 0.15)
 	_body_mats.append(accent)
 
-	# Torso
-	_add(chest, Mats.capsule(0.175, 0.62), coat, Vector3(0, 0.3, 0), Vector3.ZERO, Vector3(1, 1, 0.76))
-	_add(chest, Mats.sphere(0.12, 16, 10), skin, Vector3(0, 0.53, -0.05), Vector3.ZERO, Vector3(1.0, 0.5, 0.6))
-	_add(chest, Mats.torus(0.07, 0.12), accent, Vector3(0, 0.58, 0), Vector3.ZERO, Vector3(1, 1.3, 1))
-	match int(look.outfit):
-		0:  # Long coat: open front, long tails
-			_add(chest, Mats.box(Vector3(0.08, 0.5, 0.04)), trim, Vector3(0, 0.3, -0.135))
-			_add(hips, Mats.cylinder(0.19, 0.3, 0.62, 16), coat, Vector3(0, -0.24, 0.02), Vector3.ZERO, Vector3(1, 1, 0.8))
-			_add(hips, Mats.cylinder(0.3, 0.305, 0.04, 16), trim, Vector3(0, -0.55, 0.02), Vector3.ZERO, Vector3(1, 1, 0.8))
-		1:  # Tunic: short skirt and a sash
-			_add(hips, Mats.cylinder(0.19, 0.26, 0.3, 16), coat, Vector3(0, -0.08, 0), Vector3.ZERO, Vector3(1, 1, 0.82))
-			_add(chest, Mats.box(Vector3(0.07, 0.6, 0.02)), trim, Vector3(0, 0.3, -0.14), Vector3(0, 0, 35))
-			_add(chest, Mats.box(Vector3(0.07, 0.6, 0.02)), trim, Vector3(0, 0.3, 0.14), Vector3(0, 0, -35))
-		2:  # Light armour: breastplate, faulds, pauldrons
-			_add(chest, Mats.sphere(0.2, 16, 10), trim, Vector3(0, 0.36, -0.03), Vector3.ZERO, Vector3(1.05, 0.95, 0.8))
-			_add(hips, Mats.cylinder(0.2, 0.27, 0.26, 8), trim, Vector3(0, -0.07, 0), Vector3.ZERO, Vector3(1, 1, 0.82))
-	_add(hips, Mats.cylinder(0.195, 0.195, 0.06), trim, Vector3(0, 0.08, 0), Vector3.ZERO, Vector3(1, 1, 0.8))
+	# Torso (Blender kit parts, see tools/blender/character_parts.py)
+	var outfit := int(look.outfit)
+	_add(chest, Parts.get_mesh("torso"), coat)
+	_add(chest, Parts.get_mesh("neckline"), skin)
+	_add(hips, Parts.get_mesh("pelvis"), pants)
+	_add(hips, Parts.get_mesh("belt"), trim)
+	match outfit:
+		0:  # Long coat: high collar, lapels, long flared tails
+			_add(chest, Parts.get_mesh("collar"), coat)
+			_add(chest, Parts.get_mesh("lapels"), trim)
+			_add(hips, Parts.get_mesh("coat_tails"), coat)
+			_add(hips, Parts.get_mesh("coat_hem"), trim)
+		1:  # Tunic: pleated skirt and a sash
+			_add(hips, Parts.get_mesh("skirt"), coat)
+			_add(chest, Parts.get_mesh("sash"), trim)
+		2:  # Light armour: breastplate and faulds
+			_add(chest, Parts.get_mesh("breastplate"), trim)
+			_add(hips, Parts.get_mesh("faulds"), trim)
+			_add(chest, Parts.get_mesh("collar"), accent)
 	# Arms
 	for side in [arm_r, arm_l]:
-		var pauldron := Mats.sphere(0.095 if look.outfit != 2 else 0.12)
-		_add(side, pauldron, trim, Vector3(0, 0.01, 0), Vector3.ZERO, Vector3(1.1, 0.8, 1.0))
-		_add(side, Mats.capsule(0.058, 0.32), coat, Vector3(0, -0.15, 0))
-		_add(side, Mats.capsule(0.052, 0.3), coat if look.outfit == 0 else skin, Vector3(0, -0.38, 0))
-		_add(side, Mats.cylinder(0.064, 0.06, 0.12), trim, Vector3(0, -0.45, 0))
-		_add(side, Mats.sphere(0.058), skin, Vector3(0, -0.56, 0), Vector3.ZERO, Vector3(0.9, 1.1, 0.8))
+		_add(side, Parts.get_mesh("pauldron_armour" if outfit == 2 else "pauldron"), trim)
+		_add(side, Parts.get_mesh("arm_upper"), coat)
+		_add(side, Parts.get_mesh("arm_fore"), coat if outfit == 0 else skin)
+		_add(side, Parts.get_mesh("cuff"), trim)
+		_add(side, Parts.get_mesh("hand_r" if side == arm_r else "hand_l"), skin)
 	# Legs
 	for side in [leg_r, leg_l]:
-		_add(side, Mats.capsule(0.078, 0.5), pants, Vector3(0, -0.22, 0))
-		_add(side, Mats.capsule(0.066, 0.44), pants, Vector3(0, -0.58, 0))
-		_add(side, Mats.capsule(0.08, 0.36), boots, Vector3(0, -0.72, 0))
-		_add(side, Mats.box(Vector3(0.12, 0.08, 0.24)), boots, Vector3(0, -0.88, -0.05))
+		_add(side, Parts.get_mesh("thigh"), pants)
+		_add(side, Parts.get_mesh("shin"), pants)
+		_add(side, Parts.get_mesh("boot"), boots)
 	_build_head(skin, hair, skin_c)
 	_build_weapon()
 
@@ -138,12 +138,7 @@ func _mat(c: Color, thickness := 0.012) -> ShaderMaterial:
 
 
 func _build_head(skin: ShaderMaterial, hair: ShaderMaterial, skin_c: Color) -> void:
-	_add(head, Mats.capsule(0.042, 0.12), skin, Vector3(0, 0.02, 0))
-	# Face: rounded skull with a narrower chin
-	_add(head, Mats.sphere(0.16, 24, 14), skin, Vector3(0, 0.18, 0), Vector3.ZERO, Vector3(0.94, 1.0, 0.98))
-	_add(head, Mats.sphere(0.11, 16, 10), skin, Vector3(0, 0.1, -0.04), Vector3.ZERO, Vector3(0.95, 0.9, 1.0))
-	for sx in [-1.0, 1.0]:
-		_add(head, Mats.sphere(0.03, 8, 6), skin, Vector3(0.155 * sx, 0.16, 0.0), Vector3.ZERO, Vector3(0.5, 1.0, 0.8))
+	_add(head, Parts.get_mesh("head"), skin)
 	# Eyes: big anime eyes with iris colour, dark pupil and two highlights
 	var eye_size := lerpf(0.85, 1.3, look.eye_size)
 	var shape := int(look.eye_shape)
@@ -159,7 +154,7 @@ func _build_head(skin: ShaderMaterial, hair: ShaderMaterial, skin_c: Color) -> v
 	var dark := Mats.toon(Color(0.08, 0.07, 0.1), false)
 	for sx in [-1.0, 1.0]:
 		var iris_c := _c("eye_l" if sx < 0 else "eye_r")
-		var eye := _node(head, "Eye", Vector3(0.058 * sx, 0.155, -0.142), Vector3(0, 0, eye_tilt * sx))
+		var eye := _node(head, "Eye", Vector3(0.056 * sx, 0.152, -0.124), Vector3(0, 0, eye_tilt * sx))
 		eye.scale = Vector3.ONE * eye_size
 		_add(eye, Mats.sphere(0.034, 12, 8), white, Vector3.ZERO, Vector3.ZERO, eye_scale * Vector3(1.15, 1.0, 1.0))
 		_add(eye, Mats.sphere(0.028, 12, 8), Mats.toon(iris_c, false, 0.0, iris_c * 0.35), Vector3(0, -0.002, -0.006), Vector3.ZERO, eye_scale)
@@ -170,50 +165,21 @@ func _build_head(skin: ShaderMaterial, hair: ShaderMaterial, skin_c: Color) -> v
 		_add(eye, Mats.box(Vector3(0.07, 0.009, 0.012)), dark, Vector3(0.002 * sx, 0.04 * eye_scale.y / 1.35, -0.008), Vector3(0, 0, -6.0 * sx))
 		# Brow
 		_add(head, Mats.box(Vector3(0.055, 0.01, 0.01)), Mats.toon(_c("hair_color").darkened(0.2), false),
-			Vector3(0.062 * sx, 0.215, -0.15), Vector3(0, 0, (-10.0 if shape == 1 else 4.0) * sx))
-	# Nose and mouth hints
-	_add(head, Mats.sphere(0.012, 6, 4), Mats.toon(skin_c.darkened(0.08), false), Vector3(0, 0.12, -0.158))
-	_add(head, Mats.box(Vector3(0.03, 0.006, 0.006)), Mats.toon(skin_c.darkened(0.45), false), Vector3(0, 0.085, -0.15))
+			Vector3(0.06 * sx, 0.205, -0.132), Vector3(0, 0, (-10.0 if shape == 1 else 4.0) * sx))
+	# Mouth hint
+	_add(head, Mats.box(Vector3(0.026, 0.005, 0.006)), Mats.toon(skin_c.darkened(0.45), false), Vector3(0, 0.083, -0.1))
 	_build_hair(hair)
 
 
 func _build_hair(hair: ShaderMaterial) -> void:
-	# Cap common to every style
-	_add(head, Mats.sphere(0.175, 20, 12), hair, Vector3(0, 0.235, 0.035), Vector3.ZERO, Vector3(1.04, 0.86, 1.02))
-	_add(head, Mats.sphere(0.165, 16, 10), hair, Vector3(0, 0.16, 0.06), Vector3.ZERO, Vector3(1.06, 1.0, 0.9))
-	# Bangs
-	var bang_count := 5
-	for i in bang_count:
-		var x := -0.11 + 0.055 * i
-		_add(head, Mats.prism(Vector3(0.075, 0.14, 0.04)), hair, Vector3(x, 0.24, -0.13), Vector3(180 - 16, 0, x * -80.0))
-	# Side locks
-	for sx in [-1.0, 1.0]:
-		_add(head, Mats.prism(Vector3(0.06, 0.2, 0.05)), hair, Vector3(0.15 * sx, 0.12, -0.06), Vector3(180, 0, 6 * sx))
-	match int(look.hair_style):
-		0:  # Short spikes
-			for i in 7:
-				var a := -60.0 + i * 20.0
-				_add(head, Mats.prism(Vector3(0.09, 0.16, 0.06)), hair,
-					Vector3(sin(deg_to_rad(a)) * 0.12, 0.3, 0.06 + cos(deg_to_rad(a)) * 0.06), Vector3(-30, a, -a * 0.6))
-			for i in 4:
-				_add(head, Mats.prism(Vector3(0.1, 0.16, 0.05)), hair, Vector3(-0.09 + i * 0.06, 0.12, 0.16), Vector3(150, 0, 0))
-		1:  # Long straight
-			_add(head, Mats.capsule(0.15, 0.62), hair, Vector3(0, -0.06, 0.1), Vector3(6, 0, 0), Vector3(1.15, 1, 0.55))
-			for sx in [-1.0, 1.0]:
-				_add(head, Mats.capsule(0.05, 0.42), hair, Vector3(0.14 * sx, -0.02, -0.04))
-		2:  # High ponytail
-			_add(head, Mats.sphere(0.05), _hair_tie(), Vector3(0, 0.33, 0.13))
-			_add(head, Mats.capsule(0.07, 0.55), hair, Vector3(0, 0.07, 0.24), Vector3(-20, 0, 0))
-		3:  # Bob
-			_add(head, Mats.capsule(0.18, 0.34), hair, Vector3(0, 0.13, 0.04), Vector3.ZERO, Vector3(1.07, 1, 1.0))
-		4:  # Twin tails
-			for sx in [-1.0, 1.0]:
-				_add(head, Mats.sphere(0.045), _hair_tie(), Vector3(0.16 * sx, 0.27, 0.07))
-				_add(head, Mats.capsule(0.065, 0.6), hair, Vector3(0.22 * sx, 0.02, 0.1), Vector3(8, 0, 14 * sx))
-		5:  # Swept back
-			for i in 5:
-				_add(head, Mats.prism(Vector3(0.1, 0.22, 0.05)), hair, Vector3(-0.1 + i * 0.05, 0.22, 0.17), Vector3(110, 0, 0))
-			_add(head, Mats.capsule(0.12, 0.3), hair, Vector3(0, 0.12, 0.13), Vector3(-10, 0, 0), Vector3(1.1, 1, 0.8))
+	var mesh := Parts.get_mesh("hair_%d" % int(look.hair_style))
+	_add(head, mesh, hair)
+	if look.hair_gradient and mesh:
+		# Two-tone: tips fade in over the lower part of whatever this style covers.
+		var box := mesh.get_aabb()
+		var top := box.position.y + box.size.y
+		hair.set_shader_parameter("grad_top", lerpf(box.position.y, top, 0.62))
+		hair.set_shader_parameter("grad_bottom", box.position.y + box.size.y * 0.08)
 
 
 func _hair_tie() -> ShaderMaterial:
@@ -232,45 +198,18 @@ func _make_blade(arm: Node3D, kind: String, n: String) -> Node3D:
 	var holder := _node(root, "Holder", Vector3.ZERO, Vector3(-90, 0, 0))
 	var steel := Color(0.86, 0.9, 0.95)
 	var grip_col := Color(0.25, 0.18, 0.14)
-	var blade_len := 0.95
-	var blade_w := 0.065
-	var guard_w := 0.24
-	var grip_len := 0.2
 	match kind:
-		"dagger":
-			blade_len = 0.38
-			blade_w = 0.05
-			guard_w = 0.12
-			grip_len = 0.13
-		"greatsword":
-			blade_len = 1.35
-			blade_w = 0.12
-			guard_w = 0.36
-			grip_len = 0.34
 		"husk":
 			steel = Color(0.32, 0.3, 0.33)
-			guard_w = 0.18
 		"warden":
 			steel = Color(0.42, 0.4, 0.5)
-			blade_len = 1.25
-			blade_w = 0.16
-			guard_w = 0.3
 	var bm := Mats.toon(steel, true, 0.006, Color(0, 0, 0), 0.6)
 	if n == "Sword":
 		blade_mat = bm
-	var guard_mat := Mats.toon(_c("trim_color") if kind in ["sword", "dagger", "greatsword"] else Color(0.5, 0.42, 0.3))
-	_add(holder, Mats.cylinder(0.022, 0.022, grip_len), Mats.toon(grip_col), Vector3(0, 0.0, 0))
-	_add(holder, Mats.sphere(0.032), guard_mat, Vector3(0, -grip_len * 0.5 - 0.02, 0))
-	_add(holder, Mats.box(Vector3(guard_w, 0.04, 0.06)), guard_mat, Vector3(0, grip_len * 0.5, 0))
-	var base := grip_len * 0.5 + 0.02
-	_add(holder, Mats.box(Vector3(blade_w, blade_len, 0.016)), bm, Vector3(0, base + blade_len * 0.5, 0))
-	_add(holder, Mats.prism(Vector3(blade_w, 0.12, 0.016)), bm, Vector3(0, base + blade_len + 0.06, 0))
-	# Fuller line down the blade
-	_add(holder, Mats.box(Vector3(blade_w * 0.22, blade_len * 0.8, 0.018)), Mats.toon(steel.darkened(0.25), false),
-		Vector3(0, base + blade_len * 0.45, 0))
-	if kind == "husk":
-		for i in 3:
-			_add(holder, Mats.prism(Vector3(0.06, 0.08, 0.014)), bm, Vector3(blade_w * 0.6, 0.35 + i * 0.22, 0), Vector3(0, 0, -90))
+	var guard_mat := Mats.toon(_c("trim_color") if kind in ["sword", "dagger", "greatsword"] else Color(0.5, 0.42, 0.3), true, 0.006)
+	_add(holder, Parts.get_mesh("w_%s_blade" % kind), bm)
+	_add(holder, Parts.get_mesh("w_%s_guard" % kind), guard_mat)
+	_add(holder, Parts.get_mesh("w_%s_grip" % kind), Mats.toon(grip_col, true, 0.004))
 	return root
 
 

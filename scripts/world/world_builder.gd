@@ -168,30 +168,30 @@ static func _town(level: Node3D, rng: RandomNumberGenerator) -> void:
 	# Houses around the plaza, leaving the north open for the road to the wilds.
 	var wall_cols := [Color(0.95, 0.9, 0.8), Color(0.92, 0.86, 0.76), Color(0.88, 0.88, 0.9)]
 	var roof_cols := [Color(0.72, 0.32, 0.26), Color(0.26, 0.4, 0.62), Color(0.42, 0.5, 0.3), Color(0.55, 0.36, 0.5)]
+	var cloth_cols := [Color(0.95, 0.45, 0.55), Color(0.98, 0.82, 0.35), Color(0.7, 0.55, 0.95)]
 	var count := 11
 	for i in count:
 		var ang := deg_to_rad(40.0 + (280.0 / float(count - 1)) * i) + rng.randf_range(-0.05, 0.05)
 		# angle measured from north (-Z), clockwise
 		var r := rng.randf_range(27.0, 31.0)
 		var pos := Vector3(sin(ang) * r, 0, -cos(ang) * r)
-		var w := rng.randf_range(5.0, 7.0)
-		var d := rng.randf_range(5.0, 6.5)
-		var h := rng.randf_range(3.6, 5.0)
+		var kind: String = ["house_a", "house_b", "house_c"][i % 3]
+		var dims: Vector3 = HOUSE_DIMS[kind]
 		var house := Node3D.new()
 		house.position = pos
 		house.rotation.y = -ang + PI
 		town.add_child(house)
 		var wc: Color = wall_cols[i % wall_cols.size()]
 		var rc: Color = roof_cols[i % roof_cols.size()]
-		house.add_child(Mats.mesh(Mats.box(Vector3(w, h, d)), Mats.prop(wc), Vector3(0, h * 0.5, 0)))
-		house.add_child(Mats.mesh(Mats.box(Vector3(w + 0.2, 0.4, d + 0.2)), Mats.prop(Color(0.45, 0.36, 0.3)), Vector3(0, 0.2, 0)))
-		house.add_child(Mats.mesh(Mats.prism(Vector3(w + 1.0, 2.4, d + 0.8)), Mats.prop(rc), Vector3(0, h + 1.2, 0)))
-		house.add_child(Mats.mesh(Mats.box(Vector3(1.2, 2.1, 0.2)), Mats.prop(Color(0.4, 0.28, 0.2)), Vector3(0, 1.05, -d * 0.5 - 0.05)))
-		var win := Mats.toon(Color(1.0, 0.85, 0.55), false, 0.0, Color(1.0, 0.72, 0.35) * 0.8)
-		for sx in [-1.0, 1.0]:
-			house.add_child(Mats.mesh(Mats.box(Vector3(0.9, 0.9, 0.1)), win, Vector3(sx * w * 0.3, h * 0.6, -d * 0.5 - 0.05)))
-		house.add_child(Mats.mesh(Mats.box(Vector3(0.7, 1.6, 0.7)), Mats.prop(Color(0.6, 0.58, 0.56)), Vector3(w * 0.3, h + 1.6, d * 0.15)))
-		_static_box(town, Vector3(w, h, d), pos + Vector3(0, h * 0.5, 0), house.rotation.y)
+		var pane := Mats.toon(Color(1.0, 0.85, 0.55), false, 0.0, Color(1.0, 0.72, 0.35) * 0.8)
+		_kit(house, kind + "_wall", Mats.prop(wc))
+		_kit(house, kind + "_timber", Mats.prop(Color(0.36, 0.25, 0.19)))
+		_kit(house, kind + "_roof", Mats.prop(rc))
+		_kit(house, kind + "_stone", Mats.prop(Color(0.62, 0.6, 0.6)))
+		_kit(house, kind + "_door", Mats.prop(Color(0.5, 0.34, 0.22)))
+		_kit(house, kind + "_glass", pane)
+		_kit(house, kind + "_flowers", Mats.prop(cloth_cols[i % cloth_cols.size()], true, 0.01))
+		_static_box(town, dims, pos + Vector3(0, dims.y * 0.5, 0), house.rotation.y)
 
 	# Market stalls inside the plaza edge.
 	var cloth := [Color(0.9, 0.42, 0.36), Color(0.36, 0.62, 0.86), Color(0.96, 0.78, 0.36), Color(0.5, 0.75, 0.5)]
@@ -217,10 +217,12 @@ static func _town(level: Node3D, rng: RandomNumberGenerator) -> void:
 	for i in 6:
 		var ang := deg_to_rad(30.0 + i * 60.0)
 		var pos := Vector3(sin(ang) * 16.5, 0, -cos(ang) * 16.5)
-		var iron := Mats.prop(Color(0.22, 0.22, 0.26))
-		town.add_child(Mats.mesh(Mats.cylinder(0.08, 0.12, 3.2, 8), iron, pos + Vector3(0, 1.6, 0)))
-		var lamp_mat := Mats.toon(Color(1.0, 0.86, 0.6), false, 0.0, Color(1.0, 0.75, 0.4) * 1.4)
-		town.add_child(Mats.mesh(Mats.sphere(0.22, 10, 8), lamp_mat, pos + Vector3(0, 3.3, 0)))
+		var lamp := Node3D.new()
+		lamp.position = pos
+		lamp.rotation.y = -ang - PI * 0.5
+		town.add_child(lamp)
+		_kit(lamp, "lamp_iron", Mats.prop(Color(0.22, 0.22, 0.26), true, 0.015))
+		_kit(lamp, "lamp_glow", Mats.toon(Color(1.0, 0.86, 0.6), false, 0.0, Color(1.0, 0.75, 0.4) * 1.4))
 
 
 static func _arena(level: Node3D, rng: RandomNumberGenerator) -> void:
@@ -237,13 +239,12 @@ static func _arena(level: Node3D, rng: RandomNumberGenerator) -> void:
 			continue   # opening to the south for the gate
 		var p := Vector3(sin(ang) * ARENA_R, 0, cos(ang) * ARENA_R)
 		var h := rng.randf_range(4.0, 9.0)
-		arena.add_child(Mats.mesh(Mats.box(Vector3(1.6, h, 1.6)), stone, p + Vector3(0, h * 0.5, 0), Vector3(0, rad_to_deg(ang), rng.randf_range(-4, 4))))
-		arena.add_child(Mats.mesh(Mats.box(Vector3(2.0, 0.5, 2.0)), dark, p + Vector3(0, 0.25, 0), Vector3(0, rad_to_deg(ang), 0)))
+		arena.add_child(Mats.mesh(Parts.get_mesh("pillar"), stone, p, Vector3(0, rad_to_deg(ang), rng.randf_range(-3, 3)), Vector3(1, h / 8.0, 1)))
 		_static_box(arena, Vector3(1.6, h, 1.6), p + Vector3(0, h * 0.5, 0), ang)
 	# Gate arch on the south side (toward town).
 	var gate_z := ARENA_R + 0.5
 	for sx in [-3.2, 3.2]:
-		arena.add_child(Mats.mesh(Mats.box(Vector3(1.4, 8.0, 1.4)), stone, Vector3(sx, 4.0, gate_z)))
+		arena.add_child(Mats.mesh(Parts.get_mesh("pillar"), stone, Vector3(sx, 0, gate_z), Vector3.ZERO, Vector3(0.9, 1.05, 0.9)))
 		_static_box(arena, Vector3(1.4, 8.0, 1.4), Vector3(sx, 4.0, gate_z))
 	arena.add_child(Mats.mesh(Mats.box(Vector3(8.4, 1.3, 1.8)), dark, Vector3(0, 8.6, gate_z)))
 	var rune := Mats.toon(Color(0.7, 0.55, 1.0), false, 0.0, Color(0.55, 0.4, 1.0) * 1.6)
@@ -263,20 +264,29 @@ static func _arena(level: Node3D, rng: RandomNumberGenerator) -> void:
 		_static_cyl(arena, 0.5, 1.4, p)
 
 
+const HOUSE_DIMS := {
+	"house_a": Vector3(6.0, 4.15, 5.5),
+	"house_b": Vector3(5.4, 5.35, 5.0),
+	"house_c": Vector3(7.2, 4.35, 6.0),
+}
+
+
+static func _kit(parent: Node3D, part: String, mat: Material) -> MeshInstance3D:
+	var mi := Mats.mesh(Parts.get_mesh(part), mat)
+	mi.name = part
+	parent.add_child(mi)
+	return mi
+
+
 static func _tree(parent: Node3D, pos: Vector3, s: float, leaf: Color) -> void:
 	var t := Node3D.new()
 	t.position = pos
 	t.scale = Vector3.ONE * s
 	t.rotation.y = pos.x * 0.37
 	parent.add_child(t)
-	var bark := Mats.prop(Color(0.42, 0.3, 0.22), true, 0.03)
-	t.add_child(Mats.mesh(Mats.cylinder(0.22, 0.36, 3.4, 8), bark, Vector3(0, 1.7, 0)))
-	var lm := Mats.prop(leaf, true, 0.05)
-	var lm2 := Mats.prop(leaf.lightened(0.12), true, 0.05)
-	t.add_child(Mats.mesh(Mats.sphere(1.7, 10, 7), lm, Vector3(0, 4.1, 0), Vector3.ZERO, Vector3(1, 0.85, 1)))
-	t.add_child(Mats.mesh(Mats.sphere(1.25, 10, 7), lm2, Vector3(0.9, 4.9, 0.3)))
-	t.add_child(Mats.mesh(Mats.sphere(1.15, 10, 7), lm2, Vector3(-0.8, 4.7, -0.5)))
-	t.add_child(Mats.mesh(Mats.sphere(1.0, 10, 7), lm, Vector3(0.1, 5.6, -0.1)))
+	var kind := "tree_c" if leaf.g > 0.6 and leaf.r < 0.45 else ("tree_a" if int(absf(pos.x * 7.0 + pos.z)) % 2 == 0 else "tree_b")
+	_kit(t, kind + "_trunk", Mats.prop(Color(0.42, 0.3, 0.22), true, 0.03))
+	_kit(t, kind + "_leaves", Mats.prop(leaf if kind != "tree_c" else leaf.darkened(0.2), true, 0.05))
 	_static_cyl(parent, 0.35 * s, 3.0 * s, pos)
 
 
@@ -318,7 +328,7 @@ static func _nature(level: Node3D, rng: RandomNumberGenerator) -> void:
 		if Vector2(p.x, p.z).length() < 22.0:
 			continue
 		var s := rng.randf_range(0.6, 2.2)
-		var rock := Mats.mesh(Mats.sphere(1.0, 7, 4), rock_mats[i % 2], p + Vector3(0, s * 0.3, 0),
+		var rock := Mats.mesh(Parts.get_mesh("rock_%d" % (i % 3)), rock_mats[i % 2], p + Vector3(0, s * 0.3, 0),
 			Vector3(rng.randf_range(-15, 15), rng.randf_range(0, 360), rng.randf_range(-15, 15)), Vector3(s * 1.3, s * 0.8, s))
 		wild.add_child(rock)
 		if s > 1.0:
@@ -331,14 +341,21 @@ static func _nature(level: Node3D, rng: RandomNumberGenerator) -> void:
 			sb.add_child(cs)
 			wild.add_child(sb)
 	# Ruined walls in the wilds: cover for fights.
-	var ruin := Mats.prop(Color(0.7, 0.68, 0.64))
+	var ruin := Mats.prop(Color(0.62, 0.6, 0.57))
 	var ruins := [Vector3(-24, 0, -50), Vector3(26, 0, -64), Vector3(-30, 0, -96), Vector3(30, 0, -100), Vector3(-50, 0, -55)]
 	for r in ruins:
 		var rot := rng.randf_range(0, PI)
+		var moss := Mats.prop(Color(0.42, 0.58, 0.3), true, 0.02)
 		for k in 3:
-			var h := rng.randf_range(1.2, 3.6)
+			var v := rng.randi() % 3
+			var h: float = [1.4, 2.4, 3.4][v]
 			var off := Vector3(cos(rot), 0, sin(rot)) * (k - 1) * 2.2
-			wild.add_child(Mats.mesh(Mats.box(Vector3(2.0, h, 0.8)), ruin, r + off + Vector3(0, h * 0.5, 0), Vector3(0, -rad_to_deg(rot), 0)))
+			var seg := Node3D.new()
+			seg.position = r + off
+			seg.rotation.y = -rot
+			wild.add_child(seg)
+			_kit(seg, "ruin_wall_%d" % v, ruin)
+			_kit(seg, "ruin_wall_%d_moss" % v, moss)
 			_static_box(wild, Vector3(2.0, h, 0.8), r + off + Vector3(0, h * 0.5, 0), -rot)
 
 
