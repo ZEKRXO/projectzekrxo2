@@ -5,7 +5,10 @@ Shard, fight through a brutally hard tower floor by floor, and lose everything
 if they die. Inspired by the feel of the VR-MMO anime genre, with every name,
 place, screen and asset our own.
 
-Phases done: **1 fight & die** and **2 creator, traits, Sigils and stats**.
+Phases done: **1 fight & die** and **2 creator, traits, Sigils and stats**,
+plus a polish pass (rigged animation, Art effects, the bow, the map).
+
+![Hearthstead from above](docs/screenshots/map_01_town.jpg)
 
 ![Fighting an Ashen Husk](docs/screenshots/02_slash.jpg)
 
@@ -46,16 +49,42 @@ godot --headless --path . -- --server --port 24680
 Inputs are buffered for a moment, so you can queue the next hit, a dodge or
 the R attack while the current swing finishes.
 
+## What's in the polish pass
+
+- **Rigged characters and real animation**: one skinned 17-bone rig for
+  every character, with hand-keyed clips for each weapon's 5-hit combo, R
+  attack and 4 Arts, plus dodge, backstep, parry, stagger and death. Clips
+  are warped so the blade lands exactly on each hit, layered over a
+  procedural walk and run with foot IK, and cross-faded.
+- **Four weapons**: One-handed Sword, Dagger, Greatsword and the new **Bow**
+  (real arrows that fly, aim and pierce). Swap freely from the Lens.
+- **Unique R attacks**: Crossing Edge (sword, second cut always crits),
+  Fang Trio (dagger, any slice that misses flies on as an air slash),
+  Earthsplitter (greatsword, the ground splits forward), Tri-Shot (bow,
+  three arrows in a fan).
+- **Every Art has its own motion and effect**, kept modest for starter
+  moves: crescents, thrust streaks, wind rings, shadow smears, dust waves,
+  ground cracks, a piercing arrow, arrow rain and a lance of light.
+- **Traits are rolled, not chosen**, once per account. No weapon lock:
+  an affinity means more damage and faster **weapon mastery** with that
+  weapon, and every weapon levels its own mastery as you land hits.
+- **Faces**: lash lines, iris gradients, softer brows and a blush; the
+  chunky hair kept, with a shine band.
+- **The map**: cobbled plaza with a market of striped stalls, footpaths to
+  every door, flowers, bushes, barrels and crates, fenced road out to the
+  town gate, wildflower meadows, a forest at the edge of the world, rolling
+  hills, Blender-made mountains and a tiered Spire. Grass takes the colour of
+  the ground under it.
+
 ## What's in phase 2
 
 - **Character creator** with a live, rotatable preview: height, build, head
   and eye size, eye shape, 6 hair styles, two-tone hair, odd eyes, outfits,
   colours (swatches or a full picker), 5 presets, randomize, and saved looks.
 - **Two character slots.** Each slot is one life.
-- **Three weapon types**, each with its own 5-hit combo, R attack and 4 Arts:
-  One-handed Sword (Heavy Strike), Dagger (Vital Stab: always crits, double
-  damage from behind) and Greatsword (Earthsplitter; Bulwark Break smashes guards).
-- **Traits** (picked once, account-wide, survive death; change only with a
+- **Weapon types**, each with its own 5-hit combo, R attack and 4 Arts
+  (see the polish pass above for the current four).
+- **Traits** (rolled once, account-wide, survive death; change only with a
   reroll): weapon affinities, Jack of All Trades, Monster Hunter, Twin Blades,
   Twin Fangs, plus Deadeye, Born Angler and Silver Tongue for later systems.
 - **Stats**: 3 points per level into STR, AGI, VIT and DEX from the Lens.
@@ -99,7 +128,7 @@ the R attack while the current swing finishes.
 Floor 1 proper,
 labyrinth and server-wide floor unlocks (phase 3); fishing, markets and housing
 (phase 4). Also still to come: loot bags on death, the arrest system for
-Branded players, party system, skinned animations, and more outfits and props.
+Branded players, party system, and more outfits and props.
 
 ## Tests
 
@@ -119,7 +148,18 @@ Rebuild the models after changing a Blender script (Blender 4.2+, or the
 
 ```
 blender --background --python tools/blender/character_parts.py
+blender --background --python tools/blender/character_rig.py
 blender --background --python tools/blender/world_parts.py
+```
+
+Screenshots (any OS with a display; on Linux servers use `xvfb-run`). Each
+script saves PNGs to `/tmp/shots/`:
+
+```
+godot --path . --rendering-driver opengl3 --resolution 1600x900 --script tools/shots/shot.gd      # gameplay tour
+godot --path . --rendering-driver opengl3 --resolution 1600x900 --script tools/shots/map_shot.gd  # map views
+godot --path . --rendering-driver opengl3 --script tools/shots/pose_shot.gd -- clips sword        # animation poses
+godot --path . --rendering-driver opengl3 --fixed-fps 60 --script tools/shots/fx_shot.gd -- bow   # Art effects
 ```
 
 ## Layout
@@ -128,12 +168,14 @@ blender --background --python tools/blender/world_parts.py
 scripts/autoload   GameData (tuning, weapons, traits, Sigils), Profile (slots, trait, Fallen wall), Net
 scripts/player     Player controller, camera, combat input
 scripts/mobs       Mob AI (server-side)
-scripts/combat     Entity base, slash trail, weapon trail, effects
-scripts/world      World (spawning + combat resolver), map builder, placeholder body
+scripts/combat     Entity base, slash trail, weapon trail, hit effects, Art effects (vfx.gd)
+scripts/world      World (spawning, combat resolver, projectiles), map builder, Humanoid,
+                   rig (FK + IK), anim (clip sampling and warping), anim_clips (all clips)
 scripts/ui         HUD, Lens, death screen, main menu, character creator
-shaders            Toon, outline, ground, grass, slash trail, rings, overhead UI
+shaders            Toon, outline, ground + grass (shared terrain colours), VFX, slash trail, UI
 tools              Headless tests
-tools/blender      Scripts that build the character and world kits in Blender
+tools/blender      Scripts that build the character kit, the rig and the world kit in Blender
+tools/shots        Screenshot scripts
 assets/models      The exported kits (glTF)
 ```
 

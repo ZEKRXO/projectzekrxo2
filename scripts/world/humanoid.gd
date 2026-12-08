@@ -211,39 +211,55 @@ func _attach(bone: String, at: Vector3, scl: Vector3) -> Node3D:
 
 func _build_head(skin: ShaderMaterial, skin_c: Color) -> void:
 	_add(head, Parts.get_mesh("head"), skin)
-	# Eyes: big anime eyes with iris colour, dark pupil and two highlights
+	# Big anime eyes: white, an iris that darkens toward the top, pupil, two
+	# highlights, a heavy upper lash line with a flick at the outer corner.
 	var eye_size := lerpf(0.85, 1.3, look.eye_size)
 	var shape := int(look.eye_shape)
-	var eye_scale := Vector3(0.9, 1.35, 0.4)
+	var eye_scale := Vector3(0.9, 1.3, 0.32)
 	var eye_tilt := 0.0
-	if shape == 1:
-		eye_scale = Vector3(1.05, 0.95, 0.4)
-		eye_tilt = 12.0
-	elif shape == 2:
-		eye_scale = Vector3(1.0, 1.15, 0.4)
-		eye_tilt = -6.0
+	if shape == 1:      # sharp
+		eye_scale = Vector3(1.05, 0.95, 0.32)
+		eye_tilt = 10.0
+	elif shape == 2:    # gentle
+		eye_scale = Vector3(1.0, 1.15, 0.32)
+		eye_tilt = -5.0
 	var white := Mats.toon(Color(0.98, 0.98, 1.0), false, 0.0, Color(0.25, 0.25, 0.28), 0.0)
-	var dark := Mats.toon(Color(0.08, 0.07, 0.1), false)
+	var dark := Mats.toon(Color(0.1, 0.07, 0.1), false, 0.0, Color(0.02, 0.02, 0.03), 0.0)
 	var shine := Mats.toon(Color.WHITE, false, 0.0, Color(1, 1, 1))
+	var lash_c := _c("hair_color").darkened(0.55).lerp(Color(0.08, 0.06, 0.08), 0.6)
+	var lash := Mats.toon(lash_c, false, 0.0, lash_c * 0.2, 0.0)
+	var top_y := 0.034 * eye_scale.y
 	for sx in [-1.0, 1.0]:
 		var iris_c := _c("eye_l" if sx < 0 else "eye_r")
 		var eye := Node3D.new()
-		eye.position = Vector3(0.056 * sx, 0.152, -0.124)
+		eye.position = Vector3(0.056 * sx, 0.15, -0.122)
 		eye.rotation_degrees = Vector3(0, 0, eye_tilt * sx)
 		eye.scale = Vector3.ONE * eye_size
 		head.add_child(eye)
-		_add(eye, Mats.sphere(0.034, 12, 8), white, Vector3.ZERO, Vector3.ZERO, eye_scale * Vector3(1.15, 1.0, 1.0))
-		_add(eye, Mats.sphere(0.028, 12, 8), Mats.toon(iris_c, false, 0.0, iris_c * 0.35), Vector3(0, -0.002, -0.006), Vector3.ZERO, eye_scale)
-		_add(eye, Mats.sphere(0.013, 8, 6), dark, Vector3(0, 0.0, -0.011), Vector3.ZERO, eye_scale)
-		_add(eye, Mats.sphere(0.007, 6, 4), shine, Vector3(0.008, 0.012, -0.016))
-		_add(eye, Mats.sphere(0.004, 6, 4), shine, Vector3(-0.007, -0.01, -0.016))
-		# Upper lash line
-		_add(eye, Mats.box(Vector3(0.07, 0.009, 0.012)), dark, Vector3(0.002 * sx, 0.04 * eye_scale.y / 1.35, -0.008), Vector3(0, 0, -6.0 * sx))
-		# Brow
-		_add(head, Mats.box(Vector3(0.055, 0.01, 0.01)), Mats.toon(_c("hair_color").darkened(0.2), false),
-			Vector3(0.06 * sx, 0.205, -0.132), Vector3(0, 0, (-10.0 if shape == 1 else 4.0) * sx))
-	# Mouth hint
-	_add(head, Mats.box(Vector3(0.026, 0.005, 0.006)), Mats.toon(skin_c.darkened(0.45), false), Vector3(0, 0.083, -0.1))
+		_add(eye, Mats.sphere(0.034, 14, 10), white, Vector3.ZERO, Vector3.ZERO, eye_scale * Vector3(1.15, 1.0, 1.0))
+		var iris := Mats.toon(iris_c, false, 0.0, iris_c * 0.3, 0.0)
+		iris.set_shader_parameter("albedo2", iris_c.darkened(0.55))
+		iris.set_shader_parameter("gradient", 1.0)
+		iris.set_shader_parameter("grad_top", -0.012)
+		iris.set_shader_parameter("grad_bottom", 0.022)
+		_add(eye, Mats.sphere(0.027, 14, 10), iris, Vector3(0, -0.003, -0.007), Vector3.ZERO, eye_scale * Vector3(0.95, 1.05, 1.0))
+		_add(eye, Mats.sphere(0.0115, 10, 8), dark, Vector3(0, -0.002, -0.012), Vector3.ZERO, eye_scale * Vector3(0.85, 1.05, 1.0))
+		_add(eye, Mats.sphere(0.0075, 8, 6), shine, Vector3(0.009 * -sx, 0.012, -0.016))
+		_add(eye, Mats.sphere(0.0038, 6, 4), shine, Vector3(-0.007 * -sx, -0.012, -0.016))
+		# Upper lash: thick across the top, flicking out at the outer corner.
+		_add(eye, Mats.box(Vector3(0.062, 0.011, 0.012)), lash, Vector3(0.002 * sx, top_y + 0.001, -0.006), Vector3(0, 0, -5.0 * sx))
+		_add(eye, Mats.box(Vector3(0.024, 0.009, 0.01)), lash, Vector3(0.036 * sx, top_y - 0.006, -0.003), Vector3(0, 0, -28.0 * sx))
+		# Lower lash hint at the outer half
+		_add(eye, Mats.box(Vector3(0.022, 0.004, 0.006)), lash, Vector3(0.014 * sx, -top_y + 0.004, -0.008), Vector3(0, 0, 8.0 * sx))
+		# Brow: thin, sitting well above the eye, gently arched.
+		var brow_tilt: float = (6.0 if shape == 1 else -7.0) * sx
+		_add(head, Mats.box(Vector3(0.05, 0.0085, 0.01)), Mats.toon(_c("hair_color").darkened(0.25), false),
+			Vector3(0.058 * sx, 0.15 + top_y * eye_size + 0.03, -0.131), Vector3(0, 0, brow_tilt))
+	# Mouth: a small soft line, and a faint blush under the eyes.
+	_add(head, Mats.box(Vector3(0.022, 0.0045, 0.006)), Mats.toon(skin_c.darkened(0.42), false), Vector3(0, 0.083, -0.101))
+	var blush := Mats.toon(skin_c.lerp(Color(1.0, 0.45, 0.45), 0.35), false, 0.0, Color(0, 0, 0), 0.0)
+	for sx in [-1.0, 1.0]:
+		_add(head, Mats.sphere(0.016, 8, 6), blush, Vector3(0.07 * sx, 0.112, -0.112), Vector3.ZERO, Vector3(1.3, 0.55, 0.3))
 	_build_hair()
 
 
@@ -259,6 +275,10 @@ func _build_hair() -> void:
 		hair.set_shader_parameter("gradient", 1.0)
 		hair.set_shader_parameter("grad_top", lerpf(box.position.y, top, 0.62))
 		hair.set_shader_parameter("grad_bottom", box.position.y + box.size.y * 0.08)
+	if mesh:
+		var hb := mesh.get_aabb()
+		hair.set_shader_parameter("sheen", 0.4)
+		hair.set_shader_parameter("sheen_y", hb.position.y + hb.size.y * 0.8)
 
 
 # ---------------------------------------------------------------- weapons

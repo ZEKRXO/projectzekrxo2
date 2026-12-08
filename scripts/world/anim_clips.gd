@@ -22,8 +22,8 @@ const TUCK_L := Vector3(-0.12, 0.3, 0.14)
 ## Weapon stances: carried pose when idle and running, guard, Art charge.
 const STANCES := {
 	"1h": {
-		"idle": {"torso": Vector3(0, -8, 0), "head": Vector3(0, 8, 0), "arm_r": Vector3(12, 0, 10), "fore_r": Vector3(36, 0, 0),
-			"hand_r": Vector3(-106, 0, -8), "arm_l": Vector3(6, 0, -9), "fore_l": Vector3(18, 0, 0), "root": Vector3(0, -0.025, 0)},
+		"idle": {"torso": Vector3(0, -8, 0), "head": Vector3(0, 8, 0), "arm_r": Vector3(8, 0, 12), "fore_r": Vector3(34, 0, 0),
+			"hand_r": Vector3(-84, 0, -14), "arm_l": Vector3(6, 0, -9), "fore_l": Vector3(18, 0, 0), "root": Vector3(0, -0.025, 0)},
 		"run": {"arm_r": Vector3(-24, 0, 14), "fore_r": Vector3(34, 0, 0), "hand_r": Vector3(-150, 0, 0)},
 		"run_w": 0.75,
 		"guard": {"torso": Vector3(0, -14, 0), "arm_r": Vector3(62, 32, -4), "fore_r": Vector3(42, 0, 0),

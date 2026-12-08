@@ -86,8 +86,9 @@ class Part:
         for k in range(segs):
             self.bm.faces.new((rings[-1][k], rings[-1][(k + 1) % segs], c))
 
-    def finish(self, smooth=False, subsurf=0, foliage_center=None):
-        bmesh.ops.recalc_face_normals(self.bm, faces=self.bm.faces)
+    def finish(self, smooth=False, subsurf=0, foliage_center=None, recalc=True):
+        if recalc:
+            bmesh.ops.recalc_face_normals(self.bm, faces=self.bm.faces)
         me = bpy.data.meshes.new(self.name)
         self.bm.to_mesh(me)
         self.bm.free()
@@ -360,6 +361,171 @@ def build_lamp():
     glow.finish()
 
 
+def build_bush(name, seed, r):
+    """A rounded clump of leaf blobs."""
+    rnd = random.Random(seed)
+    leaves = Part(name)
+    c = V(0, r * 0.55, 0)
+    leaves.ico(c, r * 0.75, 2, 0.25, seed, (1, 0.8, 1))
+    for k in range(5):
+        a = k * 2 * math.pi / 5 + rnd.uniform(-0.3, 0.3)
+        d = r * rnd.uniform(0.45, 0.65)
+        leaves.ico(c + V(math.cos(a) * d, rnd.uniform(-0.25, 0.15) * r, math.sin(a) * d), r * rnd.uniform(0.42, 0.55), 1,
+                   0.3, seed * 7 + k, (1, 0.85, 1))
+    leaves.finish(foliage_center=c)
+
+
+def build_fence():
+    """One 2.4 m fence section along X: two posts, two rails."""
+    p = Part("fence")
+    for x in (-1.2, 1.2):
+        p.box(V(x, 0.55, 0), (0.14, 1.1, 0.14), bevel=0.02)
+        p.box(V(x, 1.13, 0), (0.1, 0.06, 0.1))
+    for y in (0.45, 0.85):
+        p.box(V(0, y, 0), (2.5, 0.09, 0.06), rot=(0, 0, 0.02 if y > 0.5 else -0.015), bevel=0.012)
+    p.finish()
+
+
+def build_barrel():
+    wood = Part("barrel")
+    hoop = Part("barrel_hoop")
+    n = 8
+    pts = [V(0, 0.95 * i / (n - 1), 0) for i in range(n)]
+    radii = [0.3 + 0.06 * math.sin(math.pi * i / (n - 1)) for i in range(n)]
+    wood.tube(pts, radii, 12)
+    wood.ico(V(0, 0.02, 0), 0.3, 1, 0.0, 0, (1, 0.05, 1))
+    for y in (0.14, 0.81):
+        r = 0.3 + 0.06 * math.sin(math.pi * y / 0.95) + 0.012
+        m = Matrix.Translation(V(0, y, 0)) @ Matrix.Rotation(-math.pi / 2, 4, "X")
+        bmesh.ops.create_cone(hoop.bm, cap_ends=False, segments=14, radius1=r, radius2=r, depth=0.06, matrix=m)
+    wood.finish(smooth=True)
+    hoop.finish(smooth=True)
+
+
+def build_crate():
+    p = Part("crate")
+    p.box(V(0, 0.35, 0), (0.7, 0.7, 0.7), bevel=0.03)
+    # Planked edges
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            p.box(V(sx * 0.33, 0.35, sz * 0.33), (0.08, 0.72, 0.08))
+    for y in (0.04, 0.66):
+        p.box(V(0, y, -0.33), (0.72, 0.08, 0.08))
+        p.box(V(0, y, 0.33), (0.72, 0.08, 0.08))
+    p.box(V(0, 0.35, -0.355), (0.06, 0.8, 0.03), rot=(0, 0, 0.8))
+    p.finish()
+
+
+def build_stall():
+    """Market stall facing -Z: counter, four posts and a striped awning."""
+    frame = Part("stall_frame")
+    frame.box(V(0, 0.45, 0), (2.6, 0.9, 1.1), bevel=0.03)
+    frame.box(V(0, 0.93, -0.05), (2.75, 0.07, 1.25), bevel=0.02)
+    for sx in (-1.25, 1.25):
+        for sz, h in ((-0.6, 2.35), (0.6, 2.75)):
+            frame.box(V(sx, h * 0.5, sz), (0.1, h, 0.1), bevel=0.015)
+    frame.box(V(0, 2.75, 0.6), (2.6, 0.1, 0.1))
+    frame.box(V(0, 2.35, -0.6), (2.6, 0.1, 0.1))
+    frame.finish()
+    a = Part("stall_canopy_a")
+    b = Part("stall_canopy_b")
+    stripes = 8
+    for k in range(stripes):
+        x0 = -1.45 + 2.9 * k / stripes
+        x1 = -1.45 + 2.9 * (k + 1) / stripes
+        # Sloped awning with a scalloped front lip
+        poly = [(-0.95, 2.28), (-0.95, 2.4), (0.75, 2.86), (0.75, 2.8)]
+        (a if k % 2 == 0 else b).prism_x(x0, x1, poly)
+        lip = [(-0.95, 2.04), (-0.95, 2.28), (-0.91, 2.28), (-0.91, 2.1)]
+        (a if k % 2 == 0 else b).prism_x(x0 + 0.01, x1 - 0.01, lip)
+    a.finish()
+    b.finish()
+    goods = Part("stall_goods")
+    rnd = random.Random(4)
+    for k in range(7):
+        goods.ico(V(-1.0 + k * 0.33, 1.06, -0.25 + rnd.uniform(-0.1, 0.12)), 0.12, 1, 0.1, k, (1, 0.9, 1))
+    goods.box(V(0.85, 1.12, 0.25), (0.5, 0.3, 0.4), bevel=0.02)
+    goods.finish(smooth=True)
+
+
+def build_flowers():
+    stems = Part("flowers_stems")
+    petals = Part("flowers_petals")
+    rnd = random.Random(9)
+    for k in range(9):
+        a = rnd.uniform(0, 2 * math.pi)
+        d = rnd.uniform(0.0, 0.35)
+        base = V(math.cos(a) * d, 0, math.sin(a) * d)
+        h = rnd.uniform(0.25, 0.45)
+        top = base + V(rnd.uniform(-0.05, 0.05), h, rnd.uniform(-0.05, 0.05))
+        stems.tube([base, (base + top) * 0.5, top], [0.012, 0.01, 0.008], 4)
+        for j in range(5):
+            pa = j * 2 * math.pi / 5 + k
+            petals.ico(top + V(math.cos(pa) * 0.04, 0.005, math.sin(pa) * 0.04), 0.03, 1, 0.0, 0, (1, 0.35, 1))
+        petals.ico(top + V(0, 0.012, 0), 0.022, 1, 0.0, 0, (1, 0.6, 1))
+    stems.finish(smooth=True)
+    petals.finish(smooth=True)
+
+
+def build_mountain(name, seed, peaks):
+    """Unit-size mountain (radius 1, height ~1) for the horizon: ridged noise
+    over a heightfield, split at a ragged snow line into rock and snow parts.
+    peaks: list of (x, z, height, radius) bumps that shape the massif."""
+    n = 40
+    rock = Part(name + "_rock")
+    snow = Part(name + "_snow")
+
+    def height(x, z):
+        h = 0.0
+        for px, pz, ph, pr in peaks:
+            d = math.hypot(x - px, z - pz) / pr
+            h = max(h, ph * max(0.0, 1.0 - d) ** 1.35)
+        ridge = 0.0
+        amp = 0.5
+        freq = 2.2
+        for o in range(4):
+            r = 1.0 - abs(noise.noise(V(x * freq + seed, z * freq - seed * 0.7, seed * 0.31 + o)))
+            ridge += r * r * amp
+            amp *= 0.5
+            freq *= 2.1
+        edge = max(0.0, 1.0 - math.hypot(x, z)) ** 0.6
+        return h * (0.72 + 0.42 * ridge) * edge
+
+    grid = [[None] * (n + 1) for _ in range(n + 1)]
+    for i in range(n + 1):
+        for j in range(n + 1):
+            x = -1 + 2 * i / n
+            z = -1 + 2 * j / n
+            grid[i][j] = V(x, height(x, z), z)
+    for i in range(n):
+        for j in range(n):
+            quad = (grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j])
+            if max(v.y for v in quad) <= 0.002:
+                continue   # flat ground around the foot: nothing to draw
+            cy = sum(v.y for v in quad) / 4.0
+            cx = sum(v.x for v in quad) / 4.0
+            cz = sum(v.z for v in quad) / 4.0
+            line = 0.6 + 0.08 * noise.noise(V(cx * 6 + seed, cz * 6, 3.3))
+            # Steep faces shed snow.
+            slope = abs(quad[0].y - quad[2].y) + abs(quad[1].y - quad[3].y)
+            part = snow if cy > line and slope < 0.16 else rock
+            verts = [part.bm.verts.new(v) for v in quad]
+            part.bm.faces.new(verts)
+    for part in (rock, snow):
+        bmesh.ops.remove_doubles(part.bm, verts=part.bm.verts, dist=1e-5)
+        part.finish(recalc=False)
+
+
+def build_hill(name, seed, w, h):
+    """Big soft background hill (seen from afar only)."""
+    p = Part(name)
+    res = p.ico(V(0, 0, 0), 1.0, 3, 0.0)
+    for v in res["verts"]:
+        n = noise.noise(v.co * 1.8 + V(seed, seed * 0.3, 0))
+        v.co = V(v.co.x * w * (1 + n * 0.12), max(v.co.y, -0.1) * h * (1 + n * 0.25), v.co.z * w * (1 + n * 0.12))
+    p.finish(smooth=True)
+
+
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     for name, (w, d, h, pitch, chim) in HOUSES.items():
@@ -373,6 +539,18 @@ def main():
     for k, hgt in enumerate((1.4, 2.4, 3.4)):
         build_ruin_wall("ruin_wall_%d" % k, hgt, 40 + k)
     build_pillar()
+    for k, r in enumerate((0.7, 0.95, 1.2)):
+        build_bush("bush_%d" % k, 21 + k * 5, r)
+    build_fence()
+    build_barrel()
+    build_crate()
+    build_stall()
+    build_flowers()
+    for k, (w, h) in enumerate(((60, 16), (85, 24), (110, 32))):
+        build_hill("hill_%d" % k, 31 + k * 3, w, h)
+    build_mountain("mountain_0", 3.0, [(0.0, 0.0, 1.0, 1.0), (0.35, 0.2, 0.55, 0.5)])
+    build_mountain("mountain_1", 7.0, [(-0.3, 0.05, 0.95, 0.75), (0.32, -0.1, 0.8, 0.65), (0.0, 0.35, 0.45, 0.5)])
+    build_mountain("mountain_2", 11.0, [(0.0, 0.0, 0.75, 0.95), (-0.45, 0.1, 0.62, 0.55), (0.48, -0.05, 0.7, 0.55)])
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_apply=True, export_yup=True,
                               export_materials="NONE", export_texcoords=False, export_animations=False)
