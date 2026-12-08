@@ -1,7 +1,8 @@
 extends Control
 ## Character creator: shape and colour an anime-style body live, pick a
-## starting weapon and (once per account) a trait, save looks that survive
-## permadeath, then begin. Used from the title screen and after a death.
+## starting weapon, see the account's rolled trait (rolled the first time,
+## never picked), save looks that survive permadeath, then begin. Used from
+## the title screen and after a death.
 
 signal finished
 signal cancelled
@@ -20,7 +21,10 @@ var _status: Label
 var _sliders := {}
 var _cycle_labels := {}
 var _weapon_buttons := {}
-var _trait_buttons := {}
+var _trait_name: Label
+var _trait_desc: Label
+var _roll_t := 0.0          # > 0 while the trait reveal is spinning
+var _roll_tick := 0.0
 var _grad_check: CheckBox
 var _saved_box: HFlowContainer
 var _pickers := {}
@@ -32,7 +36,11 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	look = GameData.default_look()
 	look.erase("name")
-	trait_pick = Profile.trait_id
+	# The trait is rolled the first time an account makes a character, and saved
+	# at once so reopening the creator can't reroll it.
+	var fresh := Profile.trait_id == ""
+	trait_pick = Profile.ensure_trait()
+	_roll_t = 1.6 if fresh else 0.0
 	_build_preview()
 	_build_panel()
 	_refresh_all()
@@ -101,7 +109,26 @@ func _rebuild_model() -> void:
 	_model.build(look, weapon, dual)
 
 
+func _show_trait(t: String, final: bool) -> void:
+	if _trait_name == null:
+		return
+	var info: Dictionary = GameData.TRAITS.get(t, {})
+	_trait_name.text = info.get("name", "?")
+	_trait_desc.text = info.get("desc", "") if final else "Rolling..."
+	_trait_name.modulate = Color(1, 1, 1, 1.0 if final else 0.6)
+
+
 func _process(delta: float) -> void:
+	if _roll_t > 0.0:
+		_roll_t -= delta
+		_roll_tick -= delta
+		if _roll_t <= 0.0:
+			_show_trait(trait_pick, true)
+			_rebuild_model()
+		elif _roll_tick <= 0.0:
+			# Spin through names, slowing down before it lands.
+			_roll_tick = lerpf(0.22, 0.05, clampf(_roll_t / 1.6, 0.0, 1.0))
+			_show_trait(GameData.TRAIT_ORDER[randi() % GameData.TRAIT_ORDER.size()], false)
 	if not _dragging:
 		_yaw += delta * 0.25
 	if _model:
@@ -195,33 +222,42 @@ func _build_panel() -> void:
 		b.toggle_mode = true
 		_weapon_buttons[w] = b
 
-	_header(col, "Trait (account-wide)", 18)
-	if Profile.trait_id != "":
-		var l := Label.new()
-		l.text = "%s: %s\nYour trait carries across both slots and after death. Change it with a trait reroll from bosses or NPCs." % [
-			GameData.TRAITS[Profile.trait_id].name, GameData.TRAITS[Profile.trait_id].desc]
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD
-		l.add_theme_font_size_override("font_size", 16)
-		col.add_child(l)
-	else:
-		var note := Label.new()
-		note.text = "Pick once. It stays with your account, even after death."
-		note.add_theme_font_size_override("font_size", 15)
-		note.add_theme_color_override("font_color", Color(1, 0.85, 0.6))
-		col.add_child(note)
-		for t in GameData.TRAIT_ORDER:
-			var b := Button.new()
-			b.toggle_mode = true
-			b.text = "%s  ·  %s" % [GameData.TRAITS[t].name, GameData.TRAITS[t].desc]
-			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			b.autowrap_mode = TextServer.AUTOWRAP_WORD
-			b.add_theme_font_size_override("font_size", 15)
-			b.custom_minimum_size = Vector2(0, 38)
-			b.pressed.connect(func():
-				trait_pick = t
-				_refresh_all())
-			col.add_child(b)
-			_trait_buttons[t] = b
+	var wnote := Label.new()
+	wnote.text = "You can swap weapons any time from the Lens."
+	wnote.add_theme_font_size_override("font_size", 14)
+	wnote.add_theme_color_override("font_color", Color(0.8, 0.85, 0.92))
+	col.add_child(wnote)
+
+	_header(col, "Your trait (rolled at random)", 18)
+	var card := PanelContainer.new()
+	var csb := StyleBoxFlat.new()
+	csb.bg_color = Color(1, 1, 1, 0.08)
+	csb.border_color = GameData.UI_GOLD
+	csb.set_border_width_all(1)
+	csb.set_corner_radius_all(10)
+	csb.content_margin_left = 14
+	csb.content_margin_right = 14
+	csb.content_margin_top = 8
+	csb.content_margin_bottom = 10
+	card.add_theme_stylebox_override("panel", csb)
+	col.add_child(card)
+	var cv := VBoxContainer.new()
+	card.add_child(cv)
+	_trait_name = Label.new()
+	_trait_name.add_theme_font_size_override("font_size", 24)
+	_trait_name.add_theme_color_override("font_color", GameData.UI_GOLD)
+	cv.add_child(_trait_name)
+	_trait_desc = Label.new()
+	_trait_desc.autowrap_mode = TextServer.AUTOWRAP_WORD
+	_trait_desc.add_theme_font_size_override("font_size", 15)
+	cv.add_child(_trait_desc)
+	var tnote := Label.new()
+	tnote.text = "It belongs to your account: both slots share it and it stays after death. Bosses and some NPCs can reroll it."
+	tnote.autowrap_mode = TextServer.AUTOWRAP_WORD
+	tnote.add_theme_font_size_override("font_size", 13)
+	tnote.add_theme_color_override("font_color", Color(0.75, 0.8, 0.88))
+	cv.add_child(tnote)
+	_show_trait(trait_pick, _roll_t <= 0.0)
 
 	_header(col, "Saved looks (kept after death)", 18)
 	var srow := HBoxContainer.new()
@@ -384,8 +420,6 @@ func _refresh_all() -> void:
 	_grad_check.set_pressed_no_signal(bool(look.hair_gradient))
 	for w in _weapon_buttons:
 		_weapon_buttons[w].set_pressed_no_signal(w == weapon)
-	for t in _trait_buttons:
-		_trait_buttons[t].set_pressed_no_signal(t == trait_pick)
 	_refresh_pickers()
 	_refresh_saved()
 	_rebuild_model()
@@ -397,10 +431,5 @@ func _on_begin() -> void:
 		_status.text = "Give your character a name."
 		_name_edit.grab_focus()
 		return
-	if Profile.trait_id == "":
-		if trait_pick == "":
-			_status.text = "Pick a trait for your account."
-			return
-		Profile.set_trait(trait_pick)
 	Profile.create_character(n, look, weapon)
 	finished.emit()

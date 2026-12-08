@@ -14,6 +14,7 @@ var _leave_btn: Button
 var _sens: HSlider
 var _invert: CheckBox
 var _stat_buttons: Array[Button] = []
+var _weapon_buttons := {}
 
 
 func _ready() -> void:
@@ -56,6 +57,16 @@ func _ready() -> void:
 				pl.request_stat(k))
 		add_child(b)
 		_stat_buttons.append(b)
+	for w in GameData.WEAPON_ORDER:
+		var wb := Button.new()
+		wb.custom_minimum_size = Vector2(96, 32)
+		wb.add_theme_font_size_override("font_size", 15)
+		wb.pressed.connect(func():
+			var pl: Player = hud.player() if hud else null
+			if pl:
+				pl.request_weapon(w))
+		add_child(wb)
+		_weapon_buttons[w] = wb
 	_leave_btn = Button.new()
 	_leave_btn.text = "  Leave Shard  "
 	_leave_btn.custom_minimum_size = Vector2(220, 44)
@@ -83,6 +94,15 @@ func _process(delta: float) -> void:
 		var b := _stat_buttons[i]
 		b.visible = ITEMS[selected] == "Stats" and pl != null and pl.stat_points > 0
 		b.position = pr.position + Vector2(pr.size.x - 72, 128 + i * 66)
+	var wi := 0
+	for w in _weapon_buttons:
+		var wb: Button = _weapon_buttons[w]
+		wb.visible = ITEMS[selected] == "Equipment" and pl != null
+		wb.position = pr.position + Vector2(pr.size.x - 124, 112 + wi * 70)
+		var equipped: bool = pl != null and pl.weapon_kind == w
+		wb.text = "Equipped" if equipped else "Equip"
+		wb.disabled = equipped or (pl != null and pl.action != "")
+		wi += 1
 	queue_redraw()
 
 
@@ -206,27 +226,36 @@ func _draw() -> void:
 
 
 func _draw_equipment(pr: Rect2, a: float) -> void:
-	# Body silhouette with round gear slots around it.
-	var c := pr.get_center() + Vector2(0, 30)
-	var sil := Color(0.62, 0.66, 0.74, 0.55 * a)
-	draw_circle(c + Vector2(0, -110), 24, sil)
-	draw_colored_polygon(PackedVector2Array([c + Vector2(-40, -80), c + Vector2(40, -80), c + Vector2(30, 20), c + Vector2(-30, 20)]), sil)
-	draw_colored_polygon(PackedVector2Array([c + Vector2(-30, 20), c + Vector2(-6, 20), c + Vector2(-12, 120), c + Vector2(-30, 120)]), sil)
-	draw_colored_polygon(PackedVector2Array([c + Vector2(6, 20), c + Vector2(30, 20), c + Vector2(30, 120), c + Vector2(12, 120)]), sil)
+	# Weapons: any of them can be used, whatever the trait. Each one levels its
+	# own mastery as you land hits with it.
 	var p: Player = hud.player() if hud else null
-	var wname: String = GameData.weapon(p.weapon_kind).item if p else "Iron Sword"
-	var slots := [["Head", Vector2(-120, -110), ""], ["Chest", Vector2(120, -60), ""], ["Weapon", Vector2(-120, -20), wname],
-		["Off-hand", Vector2(120, 20), ""], ["Legs", Vector2(-120, 70), ""], ["Boots", Vector2(120, 110), ""]]
-	var f: Font = GameData.font_regular
-	for s in slots:
-		var pos: Vector2 = c + s[1]
-		var filled: bool = s[2] != ""
-		draw_circle(pos, 24, Color(1, 1, 1, 0.9 * a) if filled else Color(1, 1, 1, 0.45 * a))
-		draw_arc(pos, 24, 0, TAU, 32, GameData.UI_LINE if not filled else Color(0.55, 0.58, 0.62), 2.0, true)
-		draw_string(f, pos + Vector2(-50, 42), s[0], HORIZONTAL_ALIGNMENT_CENTER, 100, 14, GameData.UI_TEXT_DARK)
-		if filled:
-			draw_line(pos + Vector2(-10, 10), pos + Vector2(10, -10), GameData.UI_TEXT_DARK, 3.0)
-			draw_string(f, pos + Vector2(-60, 58), "%s · Common" % s[2], HORIZONTAL_ALIGNMENT_CENTER, 120, 13, GameData.UI_TEXT_DARK.lightened(0.3))
+	var f: Font = GameData.font_bold
+	var fr: Font = GameData.font_regular
+	var dark := GameData.UI_TEXT_DARK
+	var x := pr.position.x + 28
+	var y := pr.position.y + 100
+	for w in GameData.WEAPON_ORDER:
+		var info: Dictionary = GameData.weapon(w)
+		var equipped: bool = p != null and p.weapon_kind == w
+		var xp := int(p.mastery.get(w, 0)) if p else 0
+		var lvl := GameData.mastery_level(xp)
+		var rect := Rect2(x - 10, y - 8, pr.size.x - 36, 60)
+		if equipped:
+			draw_rect(rect, Color(GameData.UI_GOLD.r, GameData.UI_GOLD.g, GameData.UI_GOLD.b, 0.18 * a))
+		var affinity: bool = p != null and p.trait_id == "affinity_" + w
+		draw_string(f, Vector2(x, y + 16), info.item, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, dark)
+		if affinity:
+			draw_string(fr, Vector2(x + 150, y + 16), "Affinity", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, GameData.UI_GOLD.darkened(0.35))
+		draw_string(fr, Vector2(x, y + 36), "Mastery %d" % lvl, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, dark.lightened(0.3))
+		# Mastery progress bar
+		var lo := GameData.mastery_xp_for(lvl)
+		var hi := GameData.mastery_xp_for(mini(lvl + 1, GameData.MASTERY_MAX))
+		var frac := 1.0 if lvl >= GameData.MASTERY_MAX else float(xp - lo) / float(maxi(hi - lo, 1))
+		var bar := Rect2(x + 80, y + 29, 150, 7)
+		draw_rect(bar, Color(0.6, 0.64, 0.7, 0.35 * a))
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * frac, bar.size.y)), Color(GameData.UI_ACCENT.r, GameData.UI_ACCENT.g, GameData.UI_ACCENT.b, a))
+		y += 70
+	draw_string(fr, Vector2(x, y + 6), "Armour slots arrive with gear drops.", HORIZONTAL_ALIGNMENT_LEFT, 360, 14, dark.lightened(0.35))
 
 
 func _icon(item: String, c: Vector2, col: Color) -> void:

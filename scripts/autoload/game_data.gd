@@ -36,126 +36,237 @@ const XP_PER_LEVEL := 100               # level n needs n * this
 enum Guard { NONE, BLOCK, PARRY }
 enum Brand { CLEAR, AGGRESSOR, BRANDED }
 
-## Weapons. Each has a 5-hit light combo (LMB), a weapon-specific R attack
-## (heavy for big blades, a guaranteed crit for daggers) and four Arts.
-## "hits" are times (s) after start when a hit check happens. "cut" is the
-## direction of the blade's path in the attacker's local space (for the slash
-## trail). "scale" says which stat boosts it: "str" heavy, "dex" light.
+## Weapons. Each has a 5-hit light combo (LMB), its own R special and four
+## Arts. "hits" are times (s) after start when a hit check happens. "cut" is
+## the blade's path in the attacker's local space (for the slash trail).
+## "scale" says which stat boosts it. The animation is the clip
+## "<weapon>_<key>" in AnimClips (e.g. sword_l0, bow_sp), whose marks line up
+## with these hit times.
+##
+## Extras: "crit_hits" (hit indexes that always crit), "backstab" (multiplier
+## from behind), "air_slash" (a slice that hits nobody flies on as a
+## projectile), "proj" (fires a projectile at each hit instead of a melee
+## check), "fissure" (a ground shockwave after the hit), "rain" (arrows fall
+## on a spot), "guard_break".
 const WEAPONS := {
 	"sword": {
-		"name": "One-handed Sword", "scale": "dex", "item": "Iron Sword",
+		"name": "One-handed Sword", "scale": "dex", "item": "Iron Sword", "stance": "1h",
 		"light": [
 			{"name": "Slash", "damage": 10.0, "hits": [0.15], "duration": 0.36, "range": 2.4, "arc": 110.0,
-				"stamina": 9.0, "poise": 10.0, "multi": false, "cut": Vector3(-1.0, -0.35, 0.0), "lunge": 2.2, "pose": "slash_rl"},
+				"stamina": 9.0, "poise": 10.0, "multi": false, "cut": Vector3(-1.0, -0.45, 0.0), "lunge": 2.2},
 			{"name": "Return Slash", "damage": 10.0, "hits": [0.14], "duration": 0.36, "range": 2.4, "arc": 110.0,
-				"stamina": 9.0, "poise": 10.0, "multi": false, "cut": Vector3(1.0, 0.25, 0.0), "lunge": 2.2, "pose": "slash_lr"},
-			{"name": "Pierce", "damage": 11.0, "hits": [0.15], "duration": 0.38, "range": 2.7, "arc": 50.0,
-				"stamina": 10.0, "poise": 12.0, "multi": false, "thrust": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 3.5, "pose": "thrust"},
-			{"name": "Rising Cut", "damage": 12.0, "hits": [0.15], "duration": 0.4, "range": 2.5, "arc": 90.0,
-				"stamina": 10.0, "poise": 16.0, "multi": false, "cut": Vector3(0.2, 1.0, 0.0), "lunge": 2.2, "pose": "rising"},
-			{"name": "Finishing Cut", "damage": 19.0, "hits": [0.24], "duration": 0.62, "range": 2.7, "arc": 100.0,
-				"stamina": 13.0, "poise": 30.0, "multi": false, "cut": Vector3(-0.25, -1.0, 0.0), "lunge": 3.5, "pose": "overhead"},
+				"stamina": 9.0, "poise": 10.0, "multi": false, "cut": Vector3(1.0, 0.45, 0.0), "lunge": 2.2},
+			{"name": "Pierce", "damage": 11.0, "hits": [0.16], "duration": 0.4, "range": 2.7, "arc": 50.0,
+				"stamina": 10.0, "poise": 12.0, "multi": false, "thrust": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 3.8},
+			{"name": "Rising Cut", "damage": 12.0, "hits": [0.15], "duration": 0.42, "range": 2.5, "arc": 90.0,
+				"stamina": 10.0, "poise": 16.0, "multi": false, "cut": Vector3(0.2, 1.0, 0.0), "lunge": 2.2},
+			{"name": "Finishing Cut", "damage": 19.0, "hits": [0.26], "duration": 0.64, "range": 2.7, "arc": 100.0,
+				"stamina": 13.0, "poise": 30.0, "multi": false, "cut": Vector3(-0.25, -1.0, 0.0), "lunge": 3.8},
 		],
-		"special": {"name": "Heavy Strike", "damage": 28.0, "hits": [0.4], "duration": 0.82, "range": 2.8, "arc": 120.0,
-			"stamina": 22.0, "poise": 40.0, "multi": false, "cut": Vector3(0.35, -1.0, 0.0), "lunge": 2.5, "pose": "heavy", "scale": "str"},
+		"special": {"name": "Crossing Edge", "desc": "Two crossing cuts. The second always crits.",
+			"damage": 15.0, "hits": [0.2, 0.4], "duration": 0.78, "range": 2.7, "arc": 110.0, "crit_hits": [1],
+			"stamina": 20.0, "poise": 26.0, "multi": true, "cut": Vector3(-1.0, -1.0, 0.0), "lunge": 2.8, "scale": "dex"},
 		"arts": [
-			{"id": "rising_arc", "name": "Rising Arc", "charge": 0.6, "desc": "A fast upward cut that launches into the next swing.",
-				"damage": 30.0, "hits": [0.14], "duration": 0.5, "range": 2.8, "arc": 90.0, "stamina": 10.0, "poise": 35.0,
-				"multi": false, "cut": Vector3(0.2, 1.0, 0.0), "lunge": 3.0, "pose": "rising"},
+			{"id": "rising_arc", "name": "Rising Arc", "charge": 0.6, "desc": "A leaping upward cut that trails a crescent of light.",
+				"damage": 30.0, "hits": [0.18], "duration": 0.6, "range": 2.8, "arc": 90.0, "stamina": 10.0, "poise": 35.0,
+				"multi": false, "cut": Vector3(0.2, 1.0, 0.0), "lunge": 3.0},
 			{"id": "lancers_line", "name": "Lancer's Line", "charge": 1.2, "desc": "Dash forward and drive the blade straight through.",
 				"damage": 42.0, "hits": [0.24], "duration": 0.62, "range": 3.4, "arc": 40.0, "stamina": 14.0, "poise": 40.0,
-				"multi": false, "thrust": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 14.0, "lunge_time": 0.26, "pose": "thrust"},
-			{"id": "gale_wheel", "name": "Gale Wheel", "charge": 1.8, "desc": "Three spinning cuts all around you. Multi-hit: cannot be parried.",
+				"multi": false, "thrust": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 14.0, "lunge_time": 0.26},
+			{"id": "gale_wheel", "name": "Gale Wheel", "charge": 1.8, "desc": "Three spinning cuts that whip up a ring of wind. Multi-hit: cannot be parried.",
 				"damage": 16.0, "hits": [0.18, 0.36, 0.54], "duration": 0.8, "range": 3.0, "arc": 360.0, "stamina": 18.0, "poise": 18.0,
-				"multi": true, "cut": Vector3(-1.0, 0.0, 0.0), "lunge": 1.0, "pose": "spin"},
-			{"id": "starfall_cleave", "name": "Starfall Cleave", "charge": 2.5, "desc": "Leap and bring the sword down like a falling star.",
+				"multi": true, "cut": Vector3(-1.0, 0.0, 0.0), "lunge": 1.0},
+			{"id": "starfall_cleave", "name": "Starfall Cleave", "charge": 2.5, "desc": "Leap and come down like a falling star.",
 				"damage": 70.0, "hits": [0.55], "duration": 1.0, "range": 3.4, "arc": 160.0, "stamina": 20.0, "poise": 80.0,
-				"multi": false, "cut": Vector3(0.0, -1.0, 0.0), "lunge": 4.0, "lunge_time": 0.5, "pose": "leap"},
+				"multi": false, "cut": Vector3(0.0, -1.0, 0.0), "lunge": 4.0, "lunge_time": 0.5},
 		],
 	},
 	"dagger": {
-		"name": "Dagger", "scale": "dex", "item": "Iron Dagger",
+		"name": "Dagger", "scale": "dex", "item": "Iron Dagger", "stance": "1h",
 		"light": [
 			{"name": "Flick", "damage": 7.0, "hits": [0.1], "duration": 0.26, "range": 1.9, "arc": 100.0,
-				"stamina": 6.0, "poise": 6.0, "multi": false, "cut": Vector3(-1.0, -0.2, 0.0), "lunge": 2.6, "pose": "slash_rl"},
+				"stamina": 6.0, "poise": 6.0, "multi": false, "cut": Vector3(-1.0, -0.2, 0.0), "lunge": 2.6},
 			{"name": "Flick Back", "damage": 7.0, "hits": [0.1], "duration": 0.26, "range": 1.9, "arc": 100.0,
-				"stamina": 6.0, "poise": 6.0, "multi": false, "cut": Vector3(1.0, 0.2, 0.0), "lunge": 2.6, "pose": "slash_lr"},
+				"stamina": 6.0, "poise": 6.0, "multi": false, "cut": Vector3(1.0, 0.2, 0.0), "lunge": 2.6},
 			{"name": "Jab", "damage": 8.0, "hits": [0.1], "duration": 0.27, "range": 2.0, "arc": 50.0,
-				"stamina": 6.0, "poise": 6.0, "multi": false, "thrust": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 3.5, "pose": "thrust"},
-			{"name": "Hook", "damage": 8.0, "hits": [0.1], "duration": 0.28, "range": 1.9, "arc": 100.0,
-				"stamina": 6.0, "poise": 8.0, "multi": false, "cut": Vector3(0.3, 1.0, 0.0), "lunge": 2.6, "pose": "rising"},
-			{"name": "Twin Sting", "damage": 7.0, "hits": [0.12, 0.24], "duration": 0.42, "range": 2.0, "arc": 80.0,
-				"stamina": 9.0, "poise": 10.0, "multi": true, "cut": Vector3(-1.0, -0.4, 0.0), "lunge": 3.0, "pose": "flurry"},
+				"stamina": 6.0, "poise": 6.0, "multi": false, "thrust": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 3.5},
+			{"name": "Hook", "damage": 8.0, "hits": [0.11], "duration": 0.3, "range": 1.9, "arc": 100.0,
+				"stamina": 6.0, "poise": 8.0, "multi": false, "cut": Vector3(0.3, 1.0, 0.0), "lunge": 2.6},
+			{"name": "Spinning Sting", "damage": 7.0, "hits": [0.14, 0.28], "duration": 0.46, "range": 2.1, "arc": 200.0,
+				"stamina": 9.0, "poise": 10.0, "multi": true, "cut": Vector3(-1.0, -0.1, 0.0), "lunge": 3.0},
 		],
-		"special": {"name": "Vital Stab", "damage": 17.0, "hits": [0.22], "duration": 0.55, "range": 2.0, "arc": 45.0,
-			"stamina": 16.0, "poise": 20.0, "multi": false, "thrust": true, "always_crit": true, "backstab": 2.0,
-			"cut": Vector3(0.0, 0.0, -1.0), "lunge": 5.0, "pose": "thrust", "scale": "dex"},
+		"special": {"name": "Fang Trio", "desc": "Three fast slices. Any slice that hits nothing flies on as an air slash. Doubled from behind.",
+			"damage": 9.0, "hits": [0.1, 0.22, 0.34], "duration": 0.62, "range": 2.0, "arc": 90.0, "backstab": 2.0,
+			"air_slash": {"speed": 24.0, "range": 11.0, "radius": 0.6, "damage": 0.75},
+			"stamina": 16.0, "poise": 10.0, "multi": true, "cut": Vector3(-1.0, 0.3, 0.0), "lunge": 3.0, "scale": "dex"},
 		"arts": [
 			{"id": "viper_rush", "name": "Viper Rush", "charge": 0.5, "desc": "Lunge in with three quick stabs. Multi-hit.",
 				"damage": 9.0, "hits": [0.1, 0.2, 0.3], "duration": 0.48, "range": 2.4, "arc": 50.0, "stamina": 10.0, "poise": 12.0,
-				"multi": true, "thrust": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 9.0, "lunge_time": 0.2, "pose": "flurry"},
-			{"id": "shade_cut", "name": "Shade Cut", "charge": 1.0, "desc": "Slip past the target, cutting as you go.",
+				"multi": true, "thrust": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 9.0, "lunge_time": 0.2},
+			{"id": "shade_cut", "name": "Shade Cut", "charge": 1.0, "desc": "Slip past the target in a smear of shadow, cutting as you go.",
 				"damage": 28.0, "hits": [0.16], "duration": 0.45, "range": 2.4, "arc": 120.0, "stamina": 12.0, "poise": 20.0,
-				"multi": false, "cut": Vector3(-1.0, 0.0, 0.0), "lunge": 16.0, "lunge_time": 0.22, "pose": "slash_rl"},
+				"multi": false, "cut": Vector3(-1.0, 0.0, 0.0), "lunge": 16.0, "lunge_time": 0.22},
 			{"id": "thousand_fangs", "name": "Thousand Fangs", "charge": 1.6, "desc": "Five strikes in a blur. Multi-hit.",
 				"damage": 8.0, "hits": [0.1, 0.18, 0.26, 0.34, 0.42], "duration": 0.62, "range": 2.2, "arc": 100.0, "stamina": 16.0,
-				"poise": 8.0, "multi": true, "cut": Vector3(1.0, -0.3, 0.0), "lunge": 1.5, "pose": "flurry"},
+				"poise": 8.0, "multi": true, "cut": Vector3(1.0, -0.3, 0.0), "lunge": 1.5},
 			{"id": "heartseeker", "name": "Heartseeker", "charge": 2.2, "desc": "One perfect thrust. Always a critical hit.",
 				"damage": 48.0, "hits": [0.3], "duration": 0.7, "range": 2.6, "arc": 35.0, "stamina": 16.0, "poise": 50.0,
-				"multi": false, "thrust": true, "always_crit": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 6.0, "pose": "thrust"},
+				"multi": false, "thrust": true, "always_crit": true, "cut": Vector3(0.0, 0.0, -1.0), "lunge": 6.0},
 		],
 	},
 	"greatsword": {
-		"name": "Greatsword", "scale": "str", "item": "Iron Greatsword",
+		"name": "Greatsword", "scale": "str", "item": "Iron Greatsword", "stance": "2h",
 		"light": [
 			{"name": "Cleave", "damage": 18.0, "hits": [0.3], "duration": 0.66, "range": 3.1, "arc": 140.0,
-				"stamina": 15.0, "poise": 28.0, "multi": false, "cut": Vector3(-1.0, -0.4, 0.0), "lunge": 2.0, "pose": "slash_rl"},
+				"stamina": 15.0, "poise": 28.0, "multi": false, "cut": Vector3(-1.0, -0.3, 0.0), "lunge": 2.0},
 			{"name": "Back Cleave", "damage": 18.0, "hits": [0.3], "duration": 0.66, "range": 3.1, "arc": 140.0,
-				"stamina": 15.0, "poise": 28.0, "multi": false, "cut": Vector3(1.0, 0.3, 0.0), "lunge": 2.0, "pose": "slash_lr"},
-			{"name": "Hew", "damage": 21.0, "hits": [0.34], "duration": 0.7, "range": 3.2, "arc": 90.0,
-				"stamina": 16.0, "poise": 34.0, "multi": false, "cut": Vector3(-0.2, -1.0, 0.0), "lunge": 2.2, "pose": "overhead"},
+				"stamina": 15.0, "poise": 28.0, "multi": false, "cut": Vector3(1.0, 0.2, 0.0), "lunge": 2.0},
+			{"name": "Hew", "damage": 21.0, "hits": [0.34], "duration": 0.72, "range": 3.2, "arc": 90.0,
+				"stamina": 16.0, "poise": 34.0, "multi": false, "cut": Vector3(-0.1, -1.0, 0.0), "lunge": 2.2},
 			{"name": "Upheaval", "damage": 21.0, "hits": [0.3], "duration": 0.7, "range": 3.1, "arc": 100.0,
-				"stamina": 16.0, "poise": 34.0, "multi": false, "cut": Vector3(0.2, 1.0, 0.0), "lunge": 2.0, "pose": "rising"},
-			{"name": "Ruin", "damage": 32.0, "hits": [0.46], "duration": 0.95, "range": 3.3, "arc": 150.0,
-				"stamina": 20.0, "poise": 60.0, "multi": false, "cut": Vector3(0.3, -1.0, 0.0), "lunge": 3.0, "pose": "heavy"},
+				"stamina": 16.0, "poise": 34.0, "multi": false, "cut": Vector3(0.2, 1.0, 0.0), "lunge": 2.0},
+			{"name": "Ruin", "damage": 30.0, "hits": [0.5], "duration": 1.0, "range": 3.3, "arc": 360.0,
+				"stamina": 20.0, "poise": 60.0, "multi": false, "cut": Vector3(-1.0, 0.0, 0.0), "lunge": 2.5},
 		],
-		"special": {"name": "Earthsplitter", "damage": 46.0, "hits": [0.6], "duration": 1.15, "range": 3.4, "arc": 160.0,
+		"special": {"name": "Earthsplitter", "desc": "Leap and slam the blade down. The ground splits forward in a line.",
+			"damage": 44.0, "hits": [0.6], "duration": 1.15, "range": 3.4, "arc": 120.0,
+			"fissure": {"speed": 16.0, "range": 8.0, "radius": 1.0, "damage": 0.6},
 			"stamina": 28.0, "poise": 90.0, "multi": false, "cut": Vector3(0.0, -1.0, 0.0), "lunge": 3.0, "lunge_time": 0.5,
-			"pose": "leap", "scale": "str"},
+			"scale": "str"},
 		"arts": [
-			{"id": "iron_wake", "name": "Iron Wake", "charge": 0.8, "desc": "A wide sweeping cut that clears space.",
-				"damage": 34.0, "hits": [0.3], "duration": 0.7, "range": 3.6, "arc": 220.0, "stamina": 14.0, "poise": 50.0,
-				"multi": false, "cut": Vector3(-1.0, 0.0, 0.0), "lunge": 1.0, "pose": "slash_rl"},
-			{"id": "bulwark_break", "name": "Bulwark Break", "charge": 1.4, "desc": "An overhead blow that smashes guards.",
+			{"id": "iron_wake", "name": "Iron Wake", "charge": 0.8, "desc": "A wide sweeping cut that throws up a wave of dust.",
+				"damage": 34.0, "hits": [0.32], "duration": 0.74, "range": 3.6, "arc": 220.0, "stamina": 14.0, "poise": 50.0,
+				"multi": false, "cut": Vector3(-1.0, 0.0, 0.0), "lunge": 1.0},
+			{"id": "bulwark_break", "name": "Bulwark Break", "charge": 1.4, "desc": "An overhead blow that cracks guards and the ground.",
 				"damage": 55.0, "hits": [0.42], "duration": 0.9, "range": 3.2, "arc": 90.0, "stamina": 18.0, "poise": 90.0,
-				"multi": false, "guard_break": true, "cut": Vector3(0.0, -1.0, 0.0), "lunge": 3.0, "pose": "heavy"},
+				"multi": false, "guard_break": true, "cut": Vector3(0.0, -1.0, 0.0), "lunge": 3.0},
 			{"id": "tempest_reaver", "name": "Tempest Reaver", "charge": 2.0, "desc": "Spin twice with the blade out. Multi-hit.",
 				"damage": 26.0, "hits": [0.3, 0.6], "duration": 1.0, "range": 3.6, "arc": 360.0, "stamina": 22.0, "poise": 40.0,
-				"multi": true, "cut": Vector3(-1.0, 0.0, 0.0), "lunge": 1.0, "pose": "spin"},
-			{"id": "titans_fall", "name": "Titan's Fall", "charge": 2.8, "desc": "Leap high and crash down on everything below.",
+				"multi": true, "cut": Vector3(-1.0, 0.0, 0.0), "lunge": 1.0},
+			{"id": "titans_fall", "name": "Titan's Fall", "charge": 2.8, "desc": "Leap high and crash down on everything around you.",
 				"damage": 95.0, "hits": [0.65], "duration": 1.2, "range": 4.0, "arc": 360.0, "stamina": 24.0, "poise": 120.0,
-				"multi": false, "cut": Vector3(0.0, -1.0, 0.0), "lunge": 4.0, "lunge_time": 0.55, "pose": "leap"},
+				"multi": false, "cut": Vector3(0.0, -1.0, 0.0), "lunge": 4.0, "lunge_time": 0.55},
+		],
+	},
+	"bow": {
+		"name": "Bow", "scale": "dex", "item": "Hunting Bow", "stance": "bow", "ranged": true,
+		"light": [
+			{"name": "Quick Shot", "damage": 8.0, "hits": [0.16], "duration": 0.36, "range": 30.0, "arc": 0.0,
+				"stamina": 6.0, "poise": 6.0, "multi": false, "cut": Vector3(0, 0, -1), "lunge": 0.0, "thrust": true,
+				"proj": {"kind": "arrow", "speed": 40.0, "range": 32.0, "radius": 0.35}},
+			{"name": "Quick Shot", "damage": 8.0, "hits": [0.16], "duration": 0.36, "range": 30.0, "arc": 0.0,
+				"stamina": 6.0, "poise": 6.0, "multi": false, "cut": Vector3(0, 0, -1), "lunge": 0.0, "thrust": true,
+				"proj": {"kind": "arrow", "speed": 40.0, "range": 32.0, "radius": 0.35}},
+			{"name": "Snap Shot", "damage": 9.0, "hits": [0.14], "duration": 0.34, "range": 30.0, "arc": 0.0,
+				"stamina": 6.0, "poise": 6.0, "multi": false, "cut": Vector3(0, 0, -1), "lunge": -1.5, "thrust": true,
+				"proj": {"kind": "arrow", "speed": 42.0, "range": 32.0, "radius": 0.35}},
+			{"name": "Twin Shot", "damage": 7.0, "hits": [0.14, 0.26], "duration": 0.44, "range": 30.0, "arc": 0.0,
+				"stamina": 8.0, "poise": 6.0, "multi": true, "cut": Vector3(0, 0, -1), "lunge": 0.0, "thrust": true,
+				"proj": {"kind": "arrow", "speed": 40.0, "range": 32.0, "radius": 0.35}},
+			{"name": "Power Shot", "damage": 20.0, "hits": [0.42], "duration": 0.66, "range": 36.0, "arc": 0.0,
+				"stamina": 12.0, "poise": 30.0, "multi": false, "cut": Vector3(0, 0, -1), "lunge": 0.0, "thrust": true,
+				"proj": {"kind": "arrow_big", "speed": 52.0, "range": 40.0, "radius": 0.45, "pierce": true}},
+		],
+		"special": {"name": "Tri-Shot", "desc": "Three arrows in a fan. Each one crits more often.",
+			"damage": 10.0, "hits": [0.34], "duration": 0.62, "range": 30.0, "arc": 0.0, "crit_bonus": 0.2,
+			"stamina": 16.0, "poise": 10.0, "multi": false, "cut": Vector3(0, 0, -1), "lunge": 0.0, "thrust": true,
+			"proj": {"kind": "arrow", "speed": 40.0, "range": 30.0, "radius": 0.35, "count": 3, "spread": 12.0},
+			"scale": "dex"},
+		"arts": [
+			{"id": "piercing_arrow", "name": "Piercing Arrow", "charge": 0.7, "desc": "Drop to a knee and loose an arrow that passes through everything in a line.",
+				"damage": 30.0, "hits": [0.32], "duration": 0.62, "range": 40.0, "arc": 0.0, "stamina": 10.0, "poise": 30.0,
+				"multi": false, "thrust": true, "cut": Vector3(0, 0, -1), "lunge": 0.0,
+				"proj": {"kind": "arrow_pierce", "speed": 56.0, "range": 42.0, "radius": 0.45, "pierce": true}},
+			{"id": "arrow_rain", "name": "Arrow Rain", "charge": 1.3, "desc": "Shoot a volley skyward. Arrows rain down on the spot ahead. Multi-hit.",
+				"damage": 9.0, "hits": [0.3], "duration": 0.66, "range": 10.0, "arc": 0.0, "stamina": 16.0, "poise": 6.0,
+				"multi": true, "cut": Vector3(0, -1, 0), "lunge": 0.0,
+				"rain": {"distance": 9.0, "radius": 3.4, "pulses": 5, "delay": 0.45, "interval": 0.22}},
+			{"id": "backstep_shot", "name": "Backstep Shot", "charge": 1.8, "desc": "Flip backwards out of reach and fire a heavy arrow mid-air.",
+				"damage": 38.0, "hits": [0.3], "duration": 0.62, "range": 32.0, "arc": 0.0, "stamina": 14.0, "poise": 40.0,
+				"multi": false, "thrust": true, "cut": Vector3(0, 0, -1), "lunge": -11.0, "lunge_time": 0.3,
+				"proj": {"kind": "arrow_big", "speed": 48.0, "range": 34.0, "radius": 0.45}},
+			{"id": "sky_lance", "name": "Sky Lance", "charge": 2.6, "desc": "Draw to the limit and release a lance of light that pierces all.",
+				"damage": 75.0, "hits": [0.62], "duration": 0.95, "range": 50.0, "arc": 0.0, "stamina": 20.0, "poise": 90.0,
+				"multi": false, "thrust": true, "cut": Vector3(0, 0, -1), "lunge": 0.0,
+				"proj": {"kind": "lance", "speed": 70.0, "range": 50.0, "radius": 0.7, "pierce": true}},
 		],
 	},
 }
 
-const WEAPON_ORDER := ["sword", "dagger", "greatsword"]
+const WEAPON_ORDER := ["sword", "dagger", "greatsword", "bow"]
 
-## Starting traits. A trait belongs to the account, not the character.
+## Traits are rolled at random when an account makes its first character
+## (never picked), belong to the account, survive death and change only with a
+## reroll. No trait locks a weapon: every weapon stays usable, an affinity just
+## makes its weapon hit harder and level faster. "weight" sets roll odds.
 const TRAITS := {
-	"affinity_sword": {"name": "Sword Affinity", "desc": "One-handed swords deal 15% more damage."},
-	"affinity_dagger": {"name": "Dagger Affinity", "desc": "Daggers deal 15% more damage."},
-	"affinity_greatsword": {"name": "Greatsword Affinity", "desc": "Greatswords deal 15% more damage."},
-	"jack": {"name": "Jack of All Trades", "desc": "Every weapon deals 6% more damage."},
-	"monster_hunter": {"name": "Monster Hunter", "desc": "20% more damage to mobs and bosses, none against players."},
-	"twin_blades": {"name": "Twin Blades", "desc": "Wield a second sword: sword hits deal 12% more. Full dual-wield moves come later."},
-	"twin_fangs": {"name": "Twin Fangs", "desc": "Wield a second dagger: dagger hits deal 12% more. Full dual-wield moves come later."},
-	"deadeye": {"name": "Deadeye", "desc": "Guns become truly strong in your hands. (Guns arrive in a later phase.)"},
-	"born_angler": {"name": "Born Angler", "desc": "Better fishing and gathering. (Life skills arrive in phase 4.)"},
-	"silver_tongue": {"name": "Silver Tongue", "desc": "Better shop prices. (Markets arrive in phase 4.)"},
+	"affinity_sword": {"name": "Sword Affinity", "weight": 14,
+		"desc": "Swords deal 15% more damage and gain mastery 50% faster."},
+	"affinity_dagger": {"name": "Dagger Affinity", "weight": 14,
+		"desc": "Daggers deal 15% more damage and gain mastery 50% faster."},
+	"affinity_greatsword": {"name": "Greatsword Affinity", "weight": 14,
+		"desc": "Greatswords deal 15% more damage and gain mastery 50% faster."},
+	"affinity_bow": {"name": "Bow Affinity", "weight": 14,
+		"desc": "Bows deal 15% more damage and gain mastery 50% faster."},
+	"jack": {"name": "Jack of All Trades", "weight": 10,
+		"desc": "Every weapon deals 6% more damage and gains mastery 20% faster."},
+	"monster_hunter": {"name": "Monster Hunter", "weight": 10,
+		"desc": "20% more damage to mobs and bosses, none against players."},
+	"twin_blades": {"name": "Twin Blades", "weight": 4,
+		"desc": "With a sword you wield a second one: sword hits deal 12% more. Other weapons work as normal."},
+	"twin_fangs": {"name": "Twin Fangs", "weight": 4,
+		"desc": "With a dagger you wield a second one: dagger hits deal 12% more. Other weapons work as normal."},
+	"deadeye": {"name": "Deadeye", "weight": 4,
+		"desc": "Ranged weapons deal 12% more damage and crit 10% more often. Guns, later, become truly strong."},
+	"born_angler": {"name": "Born Angler", "weight": 6,
+		"desc": "Better fishing and gathering. (Life skills arrive in phase 4.)"},
+	"silver_tongue": {"name": "Silver Tongue", "weight": 6,
+		"desc": "Better shop prices. (Markets arrive in phase 4.)"},
 }
-const TRAIT_ORDER := ["affinity_sword", "affinity_dagger", "affinity_greatsword", "jack", "monster_hunter",
-	"twin_blades", "twin_fangs", "deadeye", "born_angler", "silver_tongue"]
+const TRAIT_ORDER := ["affinity_sword", "affinity_dagger", "affinity_greatsword", "affinity_bow", "jack",
+	"monster_hunter", "twin_blades", "twin_fangs", "deadeye", "born_angler", "silver_tongue"]
+
+## Weapon mastery: every weapon levels up separately as you land hits with it.
+## Each mastery level adds 1% damage with that weapon.
+const MASTERY_MAX := 20
+const MASTERY_XP_HIT := 1
+const MASTERY_XP_ART := 3
+const MASTERY_XP_KILL := 12
+const MASTERY_DAMAGE_PER_LEVEL := 0.01
+
+
+## Total mastery XP needed to reach a level.
+func mastery_xp_for(lvl: int) -> int:
+	return 25 * lvl * lvl
+
+
+func mastery_level(xp: int) -> int:
+	return mini(int(floor(sqrt(float(xp) / 25.0))), MASTERY_MAX)
+
+
+func mastery_rate(trait_id: String, kind: String) -> float:
+	if trait_id == "affinity_" + kind:
+		return 1.5
+	if trait_id == "jack":
+		return 1.2
+	return 1.0
+
+
+## Random trait by weight. Used once per account (and by rerolls).
+func roll_trait(rng: RandomNumberGenerator = null) -> String:
+	if rng == null:
+		rng = RandomNumberGenerator.new()
+		rng.randomize()
+	var total := 0
+	for t in TRAIT_ORDER:
+		total += int(TRAITS[t].weight)
+	var r := rng.randi_range(1, total)
+	for t in TRAIT_ORDER:
+		r -= int(TRAITS[t].weight)
+		if r <= 0:
+			return t
+	return TRAIT_ORDER[0]
+
 
 ## Sigils: extremely rare, one per character, lost on death.
 const SIGILS := {

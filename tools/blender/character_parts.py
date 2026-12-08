@@ -652,6 +652,47 @@ def build_weapon(kind):
     gr.finish(1)
 
 
+def build_bow():
+    """Recurve bow in the left palm's frame: grip at the origin, limbs along
+    +-Z, the string side toward +Y (the archer). Tips at (0, 0.1, +-0.61)."""
+    limbs = Part("w_bow_limbs")
+    for sz in (-1.0, 1.0):
+        pts = cubic(V(0, 0.0, 0.05 * sz), V(0, -0.05, 0.3 * sz), V(0, -0.03, 0.5 * sz), V(0, 0.1, 0.61 * sz), 14)
+        n = len(pts)
+        prof = []
+        for i in range(n):
+            t = i / (n - 1)
+            prof.append((0.024 - 0.012 * t, 0.013 - 0.005 * t, 0.013 - 0.005 * t))
+        limbs.sweep(pts, prof, V(0, 1, 0), 8)
+        # Horn nock at the tip
+        limbs.ellipsoid(V(0, 0.1, 0.612 * sz), (0.011, 0.011, 0.016), 8, 6)
+    limbs.finish(1)
+    grip = Part("w_bow_grip")
+    pts = [V(0, 0.0, -0.08 + 0.16 * i / 6) for i in range(7)]
+    prof = [(0.024, 0.03, 0.026)] * 7
+    grip.sweep(pts, prof, V(0, 1, 0), 10)
+    # Arrow shelf
+    grip.ellipsoid(V(0.022, 0.012, -0.075), (0.012, 0.01, 0.02), 8, 6)
+    grip.finish(1)
+
+
+def build_arrow():
+    """Arrow along +Y from the nock (y = 0) to the point (y = 0.8)."""
+    a = Part("w_arrow")
+    a.vertical([(0.0, 0.008, 0.008, 0.008), (0.012, 0.007, 0.007, 0.007), (0.72, 0.0065, 0.0065, 0.0065)], segs=6)
+    # Head: flat leaf point
+    a.sweep([V(0, 0.71, 0), V(0, 0.74, 0), V(0, 0.8, 0)], [(0.012, 0.004, 0.004), (0.02, 0.005, 0.005), (0.001, 0.001, 0.001)],
+            V(0, 0, -1), 4, expo=1.0)
+    # Fletching: three vanes
+    for k in range(3):
+        ang = math.radians(90 + 120 * k)
+        d = (math.cos(ang), math.sin(ang))
+        pts = [V(d[0] * 0.008, 0.03, d[1] * 0.008), V(d[0] * 0.03, 0.07, d[1] * 0.03), V(d[0] * 0.012, 0.16, d[1] * 0.012)]
+        a.sweep(pts, [(0.002, 0.004, 0.004), (0.002, 0.012, 0.012), (0.002, 0.003, 0.003)],
+                V(-d[1], 0, d[0]), 4, expo=1.0)
+    a.finish(0, smooth=False)
+
+
 # ------------------------------------------------------------------ main
 
 def main():
@@ -683,6 +724,8 @@ def main():
         build_hair(s)
     for k in ("sword", "dagger", "greatsword", "husk", "warden"):
         build_weapon(k)
+    build_bow()
+    build_arrow()
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_apply=True, export_yup=True,
                               export_materials="NONE", export_texcoords=False, export_animations=False)

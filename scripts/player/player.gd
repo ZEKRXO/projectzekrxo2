@@ -19,8 +19,14 @@ var speed_ratio := 0.0
 var charging_slot := -1
 var in_safe := true
 var serial := 0
-var weapon_kind := "sword"
+var weapon_kind := "sword":
+	set(v):
+		if v == weapon_kind or not GameData.WEAPONS.has(v):
+			return
+		weapon_kind = v
+		_on_weapon_changed()
 var trait_id := ""
+var mastery := {}               # weapon kind -> mastery XP (server-owned)
 var look: Dictionary = {}
 var stats := {"str": 0, "agi": 0, "vit": 0, "dex": 0}
 var stat_points := 0
@@ -100,6 +106,7 @@ func setup(data: Dictionary) -> void:
 	stat_points = int(data.get("stat_points", 0))
 	sigil = data.get("sigil", "")
 	parries = int(data.get("parries", 0))
+	mastery = (data.get("mastery", {}) as Dictionary).duplicate()
 	max_hp = GameData.max_hp_for_level(level, stat("vit"))
 	hp = max_hp
 	position = data.pos
@@ -119,8 +126,7 @@ func setup(data: Dictionary) -> void:
 	model = Humanoid.new()
 	model.name = "Model"
 	add_child(model)
-	var dual := (trait_id == "twin_blades" and weapon_kind == "sword") or (trait_id == "twin_fangs" and weapon_kind == "dagger")
-	model.build(look, weapon_kind, dual)
+	model.build(look, weapon_kind, _dual())
 	model.rotation.y = facing
 	trail = WeaponTrail.new()
 	trail.model = model
@@ -133,10 +139,62 @@ func setup(data: Dictionary) -> void:
 	add_child(own)
 	# HP, XP, stats, death, Brand and Sigil: owned by the server.
 	var srv := Net.make_sync("ServerSync", _config([":hp", ":max_hp", ":dead", ":brand", ":level", ":xp", ":in_safe",
-		":stats", ":stat_points", ":sigil", ":parries"], []))
+		":stats", ":stat_points", ":sigil", ":parries", ":mastery", ":weapon_kind"], []))
 	add_child(srv)
 	set_multiplayer_authority(peer_id, true)
 	srv.set_multiplayer_authority(1)
+
+
+func _dual() -> bool:
+	return (trait_id == "twin_blades" and weapon_kind == "sword") or (trait_id == "twin_fangs" and weapon_kind == "dagger")
+
+
+func _on_weapon_changed() -> void:
+	if not is_inside_tree():
+		return
+	if model:
+		model.set_weapon(weapon_kind, _dual())
+	if is_local():
+		action = ""
+		charging_slot = -1
+		combo = 0
+		art_charge = [0.0, 0.0, 0.0, 0.0]
+		_save_progress()
+
+
+func mastery_level(kind := "") -> int:
+	return GameData.mastery_level(int(mastery.get(kind if kind != "" else weapon_kind, 0)))
+
+
+## Server: add mastery XP to the weapon in hand.
+func gain_mastery(amount: int) -> void:
+	var m := mastery.duplicate()
+	var cap := GameData.mastery_xp_for(GameData.MASTERY_MAX)
+	var gain := maxi(int(round(amount * GameData.mastery_rate(trait_id, weapon_kind))), 1)
+	var before := GameData.mastery_level(int(m.get(weapon_kind, 0)))
+	m[weapon_kind] = mini(int(m.get(weapon_kind, 0)) + gain, cap)
+	mastery = m                        # reassign so the synchronizer sees it
+	if GameData.mastery_level(int(m[weapon_kind])) > before:
+		send_feedback("mastery", float(GameData.mastery_level(int(m[weapon_kind]))), weapon_kind)
+
+
+func request_weapon(kind: String) -> void:
+	if multiplayer.is_server():
+		srv_set_weapon(kind)
+	else:
+		srv_set_weapon.rpc_id(1, kind)
+
+
+## Server: swap to another weapon. Any weapon is allowed; traits never lock one.
+@rpc("any_peer", "call_remote", "reliable")
+func srv_set_weapon(kind: String) -> void:
+	if not multiplayer.is_server() or dead:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if sender != 0 and sender != peer_id:
+		return
+	if GameData.WEAPONS.has(kind):
+		weapon_kind = kind
 
 
 static func _config(props: Array, always: Array) -> SceneReplicationConfig:
@@ -476,11 +534,11 @@ func _begin_action(kind: String, key: String, def: Dictionary) -> void:
 	guard = GameData.Guard.NONE
 	stamina -= float(def.stamina)
 	_stamina_delay = GameData.STAMINA_REGEN_DELAY
-	var spin := (720.0 if def.hits.size() == 2 else 1080.0) if def.pose == "spin" else 0.0
-	var hop := 1.4 if def.pose == "leap" else 0.0
-	model.play_attack(def.pose, def.hits, def.duration, spin, hop)
-	trail.start(def.duration)
-	rpc_play.rpc(def.pose, def.hits, def.duration, spin, hop)
+	var clip := weapon_kind + "_" + key
+	model.play_attack(clip, def.hits, def.duration)
+	if not GameData.weapon(weapon_kind).get("ranged", false):
+		trail.start(def.duration)
+	rpc_play.rpc(clip, def.hits, def.duration)
 
 
 func _start_dodge(wish: Vector3) -> void:
@@ -496,9 +554,9 @@ func _start_dodge(wish: Vector3) -> void:
 	guard = GameData.Guard.NONE
 	stamina -= GameData.DODGE_COST
 	_stamina_delay = GameData.STAMINA_REGEN_DELAY
-	if wish.length() > 0.1:
-		model.play_dodge(GameData.DODGE_TIME)
-		rpc_dodge.rpc(GameData.DODGE_TIME)
+	var back := wish.length() <= 0.1
+	model.play_dodge(GameData.DODGE_TIME, back)
+	rpc_dodge.rpc(GameData.DODGE_TIME, back)
 
 
 func _tick_action(delta: float) -> void:
@@ -533,10 +591,42 @@ func _tick_action(delta: float) -> void:
 
 
 func _send_hit(key: String, idx: int) -> void:
+	var aim := _aim_point() if GameData.weapon(weapon_kind).get("ranged", false) else Vector3.ZERO
 	if multiplayer.is_server():
-		srv_hit(key, idx, facing)
+		srv_hit(key, idx, facing, aim)
 	else:
-		srv_hit.rpc_id(1, key, idx, facing)
+		srv_hit.rpc_id(1, key, idx, facing, aim)
+
+
+## Where a ranged attack goes: the locked target, else whatever enemy sits
+## close to the line of fire, else straight ahead at the camera's pitch.
+func _aim_point() -> Vector3:
+	if lock_target and is_instance_valid(lock_target) and not lock_target.dead:
+		return lock_target.chest_point()
+	var chest := global_position + Vector3(0, 1.3, 0)
+	var fwd := forward()
+	var world := get_tree().current_scene
+	if world and world.has_method("lock_candidates"):
+		var best: Entity = null
+		var best_score := INF
+		for e in world.lock_candidates(self):
+			if e is Player and (e as Player).in_safe:
+				continue
+			var to: Vector3 = e.chest_point() - chest
+			var d := to.length()
+			if d > 38.0 or d < 0.5:
+				continue
+			var ang := fwd.angle_to(Vector3(to.x, 0, to.z).normalized())
+			if ang > 0.26:
+				continue
+			var score := ang * 40.0 + d
+			if score < best_score:
+				best_score = score
+				best = e
+		if best:
+			return best.chest_point()
+	var pitch := clampf(_cam_pitch + 0.25, -0.4, 0.5)
+	return chest + Vector3(fwd.x * cos(pitch), sin(pitch), fwd.z * cos(pitch)) * 30.0
 
 
 func _toggle_lock() -> void:
@@ -575,21 +665,22 @@ func request_stat(k: String) -> void:
 
 ## Remote peers mirror this player's attack animation.
 @rpc("authority", "call_remote", "reliable")
-func rpc_play(pose: String, hits: Array, duration: float, spin: float, hop: float) -> void:
+func rpc_play(clip: String, hits: Array, duration: float) -> void:
 	if model:
-		model.play_attack(pose, hits, duration, spin, hop)
-		trail.start(duration)
+		model.play_attack(clip, hits, duration)
+		if not GameData.weapon(weapon_kind).get("ranged", false):
+			trail.start(duration)
 
 
 @rpc("authority", "call_remote", "reliable")
-func rpc_dodge(duration: float) -> void:
+func rpc_dodge(duration: float, back: bool) -> void:
 	if model:
-		model.play_dodge(duration)
+		model.play_dodge(duration, back)
 
 
 ## Server: this player's swing reached a hit frame. Validate and resolve.
 @rpc("any_peer", "call_remote", "reliable")
-func srv_hit(key: String, idx: int, face: float) -> void:
+func srv_hit(key: String, idx: int, face: float, aim: Vector3) -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -611,7 +702,7 @@ func srv_hit(key: String, idx: int, face: float) -> void:
 	facing = face
 	var world := get_tree().current_scene
 	if world and world.has_method("resolve_attack"):
-		world.resolve_attack(self, def)
+		world.resolve_attack(self, def, idx, aim)
 
 
 ## Server: spend a stat point.
@@ -640,13 +731,8 @@ func damage_mult(def: Dictionary, target: Entity) -> float:
 	var m := 1.0 + GameData.PLAYER_DAMAGE_PER_LEVEL * float(level - 1)
 	var scale_stat: String = def.get("scale", GameData.weapon(weapon_kind).scale)
 	m *= 1.0 + 0.03 * stat(scale_stat)
+	var w := GameData.weapon(weapon_kind)
 	match trait_id:
-		"affinity_sword":
-			if weapon_kind == "sword": m *= 1.15
-		"affinity_dagger":
-			if weapon_kind == "dagger": m *= 1.15
-		"affinity_greatsword":
-			if weapon_kind == "greatsword": m *= 1.15
 		"jack":
 			m *= 1.06
 		"monster_hunter":
@@ -655,13 +741,21 @@ func damage_mult(def: Dictionary, target: Entity) -> float:
 			if weapon_kind == "sword": m *= 1.12
 		"twin_fangs":
 			if weapon_kind == "dagger": m *= 1.12
+		"deadeye":
+			if w.get("ranged", false): m *= 1.12
+		_:
+			if trait_id == "affinity_" + weapon_kind: m *= 1.15
+	m *= 1.0 + GameData.MASTERY_DAMAGE_PER_LEVEL * mastery_level()
 	if sigil == "floorbreaker" and target is Mob and target.is_boss:
 		m *= 1.25
 	return m
 
 
 func crit_chance() -> float:
-	return GameData.CRIT_CHANCE + 0.005 * stat("dex")
+	var c := GameData.CRIT_CHANCE + 0.005 * stat("dex")
+	if trait_id == "deadeye" and GameData.weapon(weapon_kind).get("ranged", false):
+		c += 0.1
+	return c
 
 
 func block_reduction() -> float:
@@ -708,7 +802,7 @@ func cl_feedback(kind: String, value: float, extra: String) -> void:
 			_shake = clampf(value / 30.0, 0.25, 0.9)
 			if extra == "stagger":
 				_interrupt()
-		"xp", "progress", "sigil":
+		"xp", "progress", "sigil", "mastery":
 			_save_progress()
 		"died":
 			lock_target = null
@@ -723,7 +817,7 @@ func cl_feedback(kind: String, value: float, extra: String) -> void:
 func _save_progress() -> void:
 	await get_tree().create_timer(0.25).timeout
 	if is_instance_valid(self) and not dead:
-		Profile.record_progress(level, xp, stat_points, stats, sigil, parries)
+		Profile.record_progress(level, xp, stat_points, stats, sigil, parries, mastery, weapon_kind)
 
 
 ## Stagger: a brief flinch that cancels the attack in progress. Never blocks

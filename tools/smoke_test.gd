@@ -9,6 +9,10 @@ var _world: Node
 var _fails := 0
 var _started := false
 var _t3 := 0
+var _rain_husk: Node = null
+var _rain_hp := 0.0
+var _after_specials := false
+var _p_saved: Node = null
 
 
 func _initialize() -> void:
@@ -33,6 +37,114 @@ func _check(cond: bool, what: String) -> void:
 		print("[smoke] FAIL ", what)
 
 
+func _live_husk() -> Node:
+	for m in _world.mobs():
+		if m.kind == "husk" and not m.dead:
+			return m
+	return null
+
+
+func _fly(seconds: float) -> void:
+	var t := 0.0
+	while t < seconds:
+		_world._step_projectiles(0.02)
+		t += 0.02
+
+
+func _ranged_and_specials(p) -> void:
+	var gd := root.get_node("GameData")
+	# Crossing Edge: the second cut always crits.
+	var h = _live_husk()
+	p.global_position = h.global_position + Vector3(0, 0, 1.6)
+	p.facing = 0.0
+	var sp: Dictionary = gd.attack_def("sword", "sp")
+	var before: float = h.hp
+	var opened: bool = Time.get_ticks_msec() / 1000.0 < h.opened_until
+	_world._apply_hit(p, h, sp, 1)
+	var want: float = float(sp.damage) * p.damage_mult(sp, h) * (gd.COUNTER_BONUS if opened else gd.CRIT_MULT)
+	_check(absf((before - h.hp) - want) < 0.5 or h.dead, "Crossing Edge's second cut always crits")
+	# Any weapon can be picked up, whatever the trait.
+	p.srv_set_weapon("bow")
+	_check(p.weapon_kind == "bow", "swapped to the bow")
+	# Bow: an arrow flies and hits the husk ahead.
+	h = _live_husk()
+	p.global_position = h.global_position + Vector3(0, 0, 9.0)
+	p.facing = 0.0
+	before = h.hp
+	_world.resolve_attack(p, gd.attack_def("bow", "l0"), 0, h.chest_point())
+	_check(_world._projectiles.size() == 1, "bow shot launches an arrow")
+	_fly(0.6)
+	_check(h.hp < before or h.dead, "arrow hits a husk 9 m away")
+	_check(_world._projectiles.is_empty(), "arrow is gone after hitting")
+	_world.resolve_attack(p, gd.attack_def("bow", "sp"), 0, Vector3.ZERO)
+	_check(_world._projectiles.size() == 3, "Tri-Shot looses three arrows")
+	_fly(1.2)
+	# Dagger: Fang Trio slices that miss fly on as air slashes.
+	p.srv_set_weapon("dagger")
+	p.global_position = Vector3(60, 0.3, -20)
+	p.facing = PI * 0.5
+	var n: int = _world.resolve_attack(p, gd.attack_def("dagger", "sp"), 0)
+	_check(n == 0 and _world._projectiles.size() == 1 and _world._projectiles[0].kind == "air_slash",
+		"Fang Trio slice that misses becomes an air slash")
+	_fly(1.0)
+	# Greatsword: Earthsplitter sends a fissure forward.
+	p.srv_set_weapon("greatsword")
+	_world.resolve_attack(p, gd.attack_def("greatsword", "sp"), 0)
+	_check(_world._projectiles.size() == 1 and _world._projectiles[0].kind == "fissure", "Earthsplitter splits the ground forward")
+	_fly(1.0)
+	# Arrow Rain: checked a moment later (step 5).
+	p.srv_set_weapon("bow")
+	_rain_husk = _live_husk()
+	p.global_position = _rain_husk.global_position + Vector3(0, 0, 8.0)
+	p.facing = 0.0
+	_rain_hp = _rain_husk.hp
+	_world.resolve_attack(p, gd.attack_def("bow", "a1"), 0, _rain_husk.chest_point())
+	_check(_world._rains.size() == 1, "Arrow Rain marks a zone")
+	p.srv_set_weapon("sword")
+	_t3 = Time.get_ticks_msec()
+	_step = 5
+
+
+func _parry_and_death(p) -> void:
+	# Parry: a single-hit mob attack against a parrying player does nothing.
+	var husk2 = null
+	for m in _world.mobs():
+		if m.kind == "husk" and not m.dead:
+			husk2 = m
+			break
+	p.global_position = husk2.global_position + husk2.forward() * 1.5
+	p.facing = husk2.facing + PI
+	p.guard = 2
+	var hpb: float = p.hp
+	var atks: Dictionary = husk2.def.attacks
+	_world.resolve_attack(husk2, atks["slash"])
+	_check(is_equal_approx(p.hp, hpb), "parry negates a single hit")
+	_world.resolve_attack(husk2, atks["flurry"])
+	_check(p.hp < hpb, "multi-hit attacks can't be parried")
+	p.guard = 1
+	var hpc: float = p.hp
+	_world.resolve_attack(husk2, atks["slash"])
+	_check(p.hp < hpc and p.hp > hpc - 30.0 * 0.5, "block reduces damage")
+	p.guard = 0
+	p.iframes = true
+	var hpd: float = p.hp
+	_world.resolve_attack(husk2, atks["slash"])
+	_check(is_equal_approx(p.hp, hpd), "dodge i-frames avoid damage")
+	p.iframes = false
+	# Safe zone protects from mobs
+	p.in_safe = true
+	_world.resolve_attack(husk2, atks["slash"])
+	_check(is_equal_approx(p.hp, hpd), "safe zone protects")
+	p.in_safe = false
+	var hits := 0
+	while not p.dead and hits < 40:
+		_world.resolve_attack(husk2, atks["slash"])
+		hits += 1
+	_check(p.dead, "player dies after %d hits" % hits)
+	_step = 2
+	_frame = 0
+
+
 func _process(_delta: float) -> bool:
 	_frame += 1
 	if not _started:
@@ -49,6 +161,9 @@ func _process(_delta: float) -> bool:
 				_check(_world.mobs().size() >= 9, "mobs spawned (%d)" % _world.mobs().size())
 				_step = 1
 		1:
+			if _after_specials:
+				_parry_and_death(_world.players()[0])
+				return false
 			var p = _world.players()[0]
 			var husk = null
 			for m in _world.mobs():
@@ -91,43 +206,15 @@ func _process(_delta: float) -> bool:
 			boss.contributors[p.peer_id] = 1.0
 			_world._kill(boss, p)
 			_check(p.sigil == "floorbreaker", "first boss clear awards Floorbreaker")
-			# Parry: a single-hit mob attack against a parrying player does nothing.
-			var husk2 = null
-			for m in _world.mobs():
-				if m.kind == "husk" and not m.dead:
-					husk2 = m
-					break
-			p.global_position = husk2.global_position + husk2.forward() * 1.5
-			p.facing = husk2.facing + PI
-			p.guard = 2
-			var hpb: float = p.hp
-			var atks: Dictionary = husk2.def.attacks
-			_world.resolve_attack(husk2, atks["slash"])
-			_check(is_equal_approx(p.hp, hpb), "parry negates a single hit")
-			_world.resolve_attack(husk2, atks["flurry"])
-			_check(p.hp < hpb, "multi-hit attacks can't be parried")
-			p.guard = 1
-			var hpc: float = p.hp
-			_world.resolve_attack(husk2, atks["slash"])
-			_check(p.hp < hpc and p.hp > hpc - 30.0 * 0.5, "block reduces damage")
-			p.guard = 0
-			p.iframes = true
-			var hpd: float = p.hp
-			_world.resolve_attack(husk2, atks["slash"])
-			_check(is_equal_approx(p.hp, hpd), "dodge i-frames avoid damage")
-			p.iframes = false
-			# Safe zone protects from mobs
-			p.in_safe = true
-			_world.resolve_attack(husk2, atks["slash"])
-			_check(is_equal_approx(p.hp, hpd), "safe zone protects")
-			p.in_safe = false
-			var hits := 0
-			while not p.dead and hits < 40:
-				_world.resolve_attack(husk2, atks["slash"])
-				hits += 1
-			_check(p.dead, "player dies after %d hits" % hits)
-			_step = 2
-			_frame = 0
+			_check(int(p.mastery.get("sword", 0)) > 0, "sword hits build sword mastery (%d xp)" % int(p.mastery.get("sword", 0)))
+			_ranged_and_specials(p)
+
+		5:
+			# Arrow Rain pulses land over the next second or so.
+			if Time.get_ticks_msec() - _t3 > 1800:
+				_check(_rain_husk.hp < _rain_hp, "arrow rain hits what stands under it")
+				_step = 1
+				_after_specials = true
 		2:
 			if _frame > 5:
 				var profile := root.get_node("Profile")

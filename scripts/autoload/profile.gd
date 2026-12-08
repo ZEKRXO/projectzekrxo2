@@ -40,9 +40,17 @@ func create_character(char_name: String, look: Dictionary = {}, weapon := "sword
 	character = {"name": char_name, "level": 1, "xp": 0, "highest_floor": 1,
 		"stat_points": 0, "stats": {"str": 0, "agi": 0, "vit": 0, "dex": 0},
 		"look": GameData.sanitize_look(look if not look.is_empty() else GameData.default_look()),
-		"weapon": weapon, "sigil": "", "parries": 0,
+		"weapon": weapon, "sigil": "", "parries": 0, "mastery": {},
 		"created": Time.get_datetime_string_from_system()}
 	save_profile()
+
+
+## Roll the account's trait if it has none yet. Returns the trait.
+func ensure_trait() -> String:
+	if trait_id == "":
+		trait_id = GameData.roll_trait()
+		save_profile()
+	return trait_id
 
 
 func set_trait(t: String) -> void:
@@ -51,10 +59,15 @@ func set_trait(t: String) -> void:
 		save_profile()
 
 
-func record_progress(level: int, xp: int, stat_points: int, stats: Dictionary, sigil: String, parries: int) -> void:
+func record_progress(level: int, xp: int, stat_points: int, stats: Dictionary, sigil: String, parries: int,
+		mastery: Dictionary = {}, weapon := "") -> void:
 	if character.is_empty():
 		return
 	var c := character
+	if not mastery.is_empty():
+		c.mastery = mastery.duplicate()
+	if GameData.WEAPONS.has(weapon):
+		c.weapon = weapon
 	c.level = level
 	c.xp = xp
 	c.stat_points = stat_points
@@ -141,5 +154,10 @@ func _fix_character(c: Dictionary) -> Dictionary:
 	c.weapon = str(c.get("weapon", "sword"))
 	c.sigil = str(c.get("sigil", ""))
 	c.parries = int(c.get("parries", 0))
+	var m: Dictionary = c.get("mastery", {})
+	c.mastery = {}
+	for k in m:
+		if GameData.WEAPONS.has(k):
+			c.mastery[k] = int(m[k])
 	c.highest_floor = int(c.get("highest_floor", 1))
 	return c

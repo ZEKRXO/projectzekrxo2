@@ -103,6 +103,8 @@ func _on_feedback(kind: String, value: float, extra: String) -> void:
 		"xp":
 			if extra == "level":
 				banner("Level up  ·  Lv %d" % player().level, 2)
+		"mastery":
+			banner("%s mastery %d" % [GameData.weapon(extra).name, int(value)], 2)
 		"parry_ok":
 			banner("Parry", 4)
 		"got_parried":

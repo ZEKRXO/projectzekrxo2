@@ -80,6 +80,7 @@ static func ring(parent: Node, pos: Vector3, kind: String) -> void:
 ## Little burst of sparks (blocked hits, Art release, death motes).
 static func sparks(parent: Node, pos: Vector3, color: Color, amount := 14, speed := 4.0, life := 0.4, up := false) -> void:
 	var p := CPUParticles3D.new()
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	p.one_shot = true
 	p.emitting = true
 	p.amount = amount

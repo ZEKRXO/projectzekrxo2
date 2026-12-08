@@ -1,4 +1,5 @@
-.godot/
-export_presets.cfg
 *.tmp
+.godot/
 /build/
+__pycache__/
+export_presets.cfg

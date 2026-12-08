@@ -61,7 +61,7 @@ func _request_spawn_local() -> void:
 	var c := Profile.character
 	var info := {"name": c.name, "level": c.level, "xp": c.xp, "look": c.look, "weapon": c.weapon,
 		"stats": c.stats, "stat_points": c.stat_points, "sigil": c.sigil, "parries": c.parries,
-		"trait": Profile.trait_id}
+		"trait": Profile.ensure_trait(), "mastery": c.get("mastery", {})}
 	if multiplayer.is_server():
 		srv_spawn_player(info)
 	else:
@@ -73,7 +73,8 @@ func request_new_life() -> void:
 	_request_spawn_local()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_step_client_proj(delta)
 	if local_player == null or not is_instance_valid(local_player):
 		local_player = null
 		for p in players():
@@ -131,6 +132,10 @@ func srv_spawn_player(info: Dictionary) -> void:
 	var sigil := str(info.get("sigil", ""))
 	if not GameData.SIGILS.has(sigil):
 		sigil = ""
+	var mastery := {}
+	var m_in: Dictionary = info.get("mastery", {}) if typeof(info.get("mastery")) == TYPE_DICTIONARY else {}
+	for k in GameData.WEAPON_ORDER:
+		mastery[k] = clampi(int(m_in.get(k, 0)), 0, GameData.mastery_xp_for(GameData.MASTERY_MAX))
 	_player_serial[id] = int(_player_serial.get(id, 0)) + 1
 	var ang := randf() * TAU
 	var pos := Vector3(cos(ang), 0, sin(ang)) * randf_range(4.0, 7.0) + Vector3(0, 0.2, 0)
@@ -138,7 +143,7 @@ func srv_spawn_player(info: Dictionary) -> void:
 	spawner.spawn({"t": "player", "id": id, "serial": _player_serial[id], "name": char_name,
 		"level": lvl, "xp": maxi(int(info.get("xp", 0)), 0), "pos": pos, "facing": 0.0,
 		"look": GameData.sanitize_look(look_in), "weapon": weapon, "trait": trait_id, "sigil": sigil,
-		"stats": st, "stat_points": budget - spent, "parries": maxi(int(info.get("parries", 0)), 0)})
+		"stats": st, "stat_points": budget - spent, "parries": maxi(int(info.get("parries", 0)), 0), "mastery": mastery})
 	print("[Shard] %s (Lv %d, %s) entered as peer %d" % [char_name, lvl, weapon, id])
 
 
@@ -196,12 +201,22 @@ func lock_candidates(me: Player) -> Array:
 
 # ---------------------------------------------------------------- combat (server)
 
-func resolve_attack(attacker: Entity, atk: Dictionary) -> void:
+## Server: an attack reached hit idx. Melee hits everything in reach; ranged
+## attacks launch projectiles or arrow rain toward aim (a world point, or ZERO
+## for straight ahead). Returns how many targets a melee hit struck.
+func resolve_attack(attacker: Entity, atk: Dictionary, idx := 0, aim := Vector3.ZERO) -> int:
+	if atk.has("proj"):
+		_fire(attacker, atk, idx, aim)
+		return 0
+	if atk.has("rain"):
+		_start_rain(attacker, atk, aim)
+		return 0
 	var origin := attacker.global_position
 	var fwd := attacker.forward()
 	var reach := float(atk.range)
 	if attacker is Mob:
 		reach *= 0.75 + 0.25 * attacker.scale_factor()
+	var count := 0
 	for c in entities.get_children():
 		var t := c as Entity
 		if t == null or t == attacker or t.dead or t.is_queued_for_deletion():
@@ -210,7 +225,21 @@ func resolve_attack(attacker: Entity, atk: Dictionary) -> void:
 			continue
 		if not Entity.in_reach(origin, fwd, t.global_position, reach, float(atk.arc), t.hit_radius()):
 			continue
-		_apply_hit(attacker, t, atk)
+		_apply_hit(attacker, t, atk, idx)
+		count += 1
+	var s := attacker.scale_factor()
+	# Fang Trio: a slice that cuts only air flies on as an air slash.
+	if count == 0 and atk.has("air_slash"):
+		var a: Dictionary = atk.air_slash
+		var roll: float = [0.5, -0.5, 1.4][idx % 3]
+		_spawn_proj(attacker, atk, "air_slash", origin + Vector3(0, 1.15 * s, 0) + fwd * 0.6, fwd, float(a.speed),
+			float(a.range), float(a.radius), false, float(a.damage), idx, "violet", roll)
+	# Earthsplitter: the ground splits forward in a line.
+	if atk.has("fissure"):
+		var f: Dictionary = atk.fissure
+		_spawn_proj(attacker, atk, "fissure", origin + Vector3(0, 0.5, 0) + fwd * 1.2 * s, fwd, float(f.speed),
+			float(f.range), float(f.radius), true, float(f.damage), idx, "gold")
+	return count
 
 
 func _pvp_allowed(a: Player, t: Player) -> bool:
@@ -220,13 +249,18 @@ func _pvp_allowed(a: Player, t: Player) -> bool:
 	return not t_protected and not a_protected
 
 
-func _apply_hit(attacker: Entity, t: Entity, atk: Dictionary) -> void:
+## src: where the blow came from (a projectile's position), for front, back
+## and parry checks. Defaults to the attacker.
+func _apply_hit(attacker: Entity, t: Entity, atk: Dictionary, idx := 0, src := Vector3.INF) -> void:
 	var now := Time.get_ticks_msec() / 1000.0
-	var dmg := float(atk.damage)
+	var dmg := float(atk.damage) * float(atk.get("_mult", 1.0))
+	var from := attacker.global_position if src == Vector3.INF else src
 	if attacker is Player:
 		dmg *= attacker.damage_mult(atk, t)
 	var cut_world: Vector3 = Basis(Vector3.UP, attacker.facing) * (atk.cut as Vector3)
-	var hit_point := t.chest_point() + (attacker.global_position - t.global_position).normalized() * 0.25 * t.scale_factor()
+	var to_src := from - t.global_position
+	to_src.y = 0.0
+	var hit_point := t.chest_point() + to_src.normalized() * 0.25 * t.scale_factor()
 	var thrust: bool = atk.get("thrust", false)
 
 	if t is Player:
@@ -238,8 +272,7 @@ func _apply_hit(attacker: Entity, t: Entity, atk: Dictionary) -> void:
 				return
 		elif tp.in_safe:
 			return
-		var to_att := attacker.global_position - tp.global_position
-		to_att.y = 0
+		var to_att := to_src
 		var front := tp.forward().dot(to_att.normalized()) > 0.15
 		if tp.guard == GameData.Guard.PARRY and front and not atk.multi:
 			_all(&"fx_ring", tp.chest_point() + tp.forward() * 0.4, "parry")
@@ -269,9 +302,10 @@ func _apply_hit(attacker: Entity, t: Entity, atk: Dictionary) -> void:
 
 	var crit := false
 	if attacker is Player:
-		crit = atk.get("always_crit", false) or randf() < attacker.crit_chance()
-		# Backstab: daggers' Vital Stab hits much harder from behind.
-		var behind := t.forward().dot((attacker.global_position - t.global_position).normalized()) < -0.3
+		crit = atk.get("always_crit", false) or idx in atk.get("crit_hits", []) \
+			or randf() < attacker.crit_chance() + float(atk.get("crit_bonus", 0.0))
+		# Backstab: some dagger moves hit much harder from behind.
+		var behind := t.forward().dot(to_src.normalized()) < -0.3
 		if behind and atk.has("backstab"):
 			dmg *= float(atk.backstab)
 	if now < t.opened_until:
@@ -284,6 +318,7 @@ func _apply_hit(attacker: Entity, t: Entity, atk: Dictionary) -> void:
 
 	if attacker is Player:
 		attacker.send_feedback("landed", GameData.ART_CHARGE_PER_HIT, "big" if float(atk.get("poise", 0)) >= 40.0 or crit else "")
+		attacker.gain_mastery(GameData.MASTERY_XP_ART if atk.has("charge") else GameData.MASTERY_XP_HIT)
 	if t is Mob:
 		var m := t as Mob
 		m.take_poise(float(atk.poise))
@@ -340,6 +375,7 @@ func _kill(t: Entity, killer: Entity) -> void:
 			for p in players():
 				if p.peer_id == pid and not p.dead:
 					_give_xp(p, xp)
+					p.gain_mastery(GameData.MASTERY_XP_KILL * (5 if m.is_boss else 1))
 		if m.is_boss:
 			_all(&"fx_banner", "%s defeated" % m.entity_name, 2)
 			_boss_sigils(m, killer)
@@ -365,6 +401,142 @@ func _give_xp(p: Player, amount: int) -> void:
 		p.hp = p.max_hp
 		_all(&"fx_ring", p.global_position + Vector3(0, 1.0, 0), "level")
 	p.send_feedback("xp", float(amount), "level" if leveled else "")
+
+
+# ---------------------------------------------------------------- projectiles (server)
+
+var _projectiles: Array = []
+var _rains: Array = []
+var _proj_serial := 0
+var _client_proj := {}           # id -> visual state, on every peer
+
+
+func _fire(attacker: Entity, atk: Dictionary, idx: int, aim: Vector3) -> void:
+	var p: Dictionary = atk.proj
+	var s := attacker.scale_factor()
+	var origin := attacker.global_position + Vector3(0, 1.32 * s, 0) + attacker.forward() * 0.45
+	var dir := attacker.forward()
+	if aim != Vector3.ZERO:
+		var to := aim - origin
+		if to.length() > 1.0:
+			dir = to.normalized()
+	# Never aim far up or down, nor behind.
+	var flat := Vector3(dir.x, 0, dir.z)
+	if flat.length() < 0.3 or flat.normalized().dot(attacker.forward()) < 0.5:
+		flat = attacker.forward()
+		dir = flat
+	dir.y = clampf(dir.y, -0.6, 0.6)
+	dir = dir.normalized()
+	var count := int(p.get("count", 1))
+	var spread := float(p.get("spread", 0.0))
+	var color := "accent" if atk.has("charge") else ("gold" if count > 1 or p.kind == "lance" else "white")
+	for i in count:
+		var yaw := deg_to_rad(spread * (float(i) - float(count - 1) * 0.5))
+		_spawn_proj(attacker, atk, str(p.kind), origin, dir.rotated(Vector3.UP, yaw), float(p.speed), float(p.range),
+			float(p.radius), p.get("pierce", false), 1.0, idx, color)
+
+
+func _spawn_proj(owner: Entity, atk: Dictionary, kind: String, origin: Vector3, dir: Vector3, speed: float, travel: float,
+		radius: float, pierce: bool, mult: float, idx: int, color: String, roll := 0.0) -> void:
+	_proj_serial += 1
+	var a := atk.duplicate()
+	a["_mult"] = mult
+	if kind == "air_slash":
+		a.erase("backstab")
+	_projectiles.append({"id": _proj_serial, "owner": owner, "atk": a, "pos": origin, "dir": dir, "speed": speed,
+		"left": travel, "radius": radius, "pierce": pierce, "hit": {}, "idx": idx, "kind": kind})
+	_all(&"fx_proj", {"id": _proj_serial, "kind": kind, "pos": origin, "dir": dir, "speed": speed, "range": travel,
+		"color": color, "roll": roll})
+
+
+func _physics_process(delta: float) -> void:
+	if multiplayer.is_server():
+		_step_projectiles(delta)
+		_step_rains(delta)
+
+
+func _step_projectiles(delta: float) -> void:
+	if _projectiles.is_empty():
+		return
+	var space := get_world_3d().direct_space_state
+	for pr in _projectiles.duplicate():
+		var owner: Entity = pr.owner if is_instance_valid(pr.owner) else null
+		var step := minf(float(pr.speed) * delta, float(pr.left))
+		var a: Vector3 = pr.pos
+		var b: Vector3 = a + (pr.dir as Vector3) * step
+		var end := owner == null
+		var hit_any := false
+		if pr.kind != "fissure" and not end:
+			var q := PhysicsRayQueryParameters3D.create(a, b, 1)
+			var wall := space.intersect_ray(q)
+			if not wall.is_empty():
+				b = wall.position
+				end = true
+		if owner:
+			for c in entities.get_children():
+				var t := c as Entity
+				if t == null or t == owner or t.dead or t.is_queued_for_deletion() or pr.hit.has(t.name):
+					continue
+				if owner is Mob and t is Mob:
+					continue
+				var s := t.scale_factor()
+				var pts := Geometry3D.get_closest_points_between_segments(a, b,
+					t.global_position + Vector3(0, 0.25 * s, 0), t.global_position + Vector3(0, 1.6 * s, 0))
+				if pts[0].distance_to(pts[1]) <= float(pr.radius) + t.hit_radius():
+					pr.hit[t.name] = true
+					hit_any = true
+					_apply_hit(owner, t, pr.atk, int(pr.idx), a)
+					if not pr.pierce:
+						b = pts[0]
+						end = true
+						break
+		pr.pos = b
+		pr.left = float(pr.left) - step
+		if pr.left <= 0.001:
+			end = true
+		if end:
+			_projectiles.erase(pr)
+			_all(&"fx_proj_end", int(pr.id), b, hit_any)
+
+
+func _start_rain(attacker: Entity, atk: Dictionary, aim: Vector3) -> void:
+	var r: Dictionary = atk.rain
+	var at := attacker.global_position + attacker.forward() * float(r.distance)
+	if aim != Vector3.ZERO:
+		var flat := Vector3(aim.x - attacker.global_position.x, 0, aim.z - attacker.global_position.z)
+		if flat.length() > 2.5 and flat.length() < 18.0 and flat.normalized().dot(attacker.forward()) > 0.5:
+			at = attacker.global_position + flat
+	at.y = attacker.global_position.y
+	var t := Time.get_ticks_msec() / 1000.0
+	_rains.append({"owner": attacker, "atk": atk, "pos": at, "radius": float(r.radius), "left": int(r.pulses),
+		"next": t + float(r.delay), "interval": float(r.interval)})
+	_all(&"fx_rain", at, float(r.radius), int(r.pulses), float(r.delay), float(r.interval))
+
+
+func _step_rains(_delta: float) -> void:
+	if _rains.is_empty():
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	for rn in _rains.duplicate():
+		if not is_instance_valid(rn.owner):
+			_rains.erase(rn)
+			continue
+		if now < float(rn.next):
+			continue
+		rn.next = float(rn.next) + float(rn.interval)
+		rn.left = int(rn.left) - 1
+		var owner: Entity = rn.owner
+		for c in entities.get_children():
+			var t := c as Entity
+			if t == null or t == owner or t.dead or t.is_queued_for_deletion():
+				continue
+			if owner is Mob and t is Mob:
+				continue
+			var d := Vector2(t.global_position.x - rn.pos.x, t.global_position.z - rn.pos.z).length()
+			if d <= float(rn.radius) + t.hit_radius() and absf(t.global_position.y - rn.pos.y) < 3.0:
+				_apply_hit(owner, t, rn.atk, 0, (rn.pos as Vector3) + Vector3(0, 6, 0))
+		if int(rn.left) <= 0:
+			_rains.erase(rn)
 
 
 # ---------------------------------------------------------------- Sigils (server)
@@ -449,3 +621,75 @@ func fx_ring(pos: Vector3, kind: String) -> void:
 func fx_banner(text: String, style: int) -> void:
 	if hud:
 		hud.banner(text, style)
+
+
+@rpc("authority", "call_remote", "reliable")
+func fx_proj(info: Dictionary) -> void:
+	if Net.dedicated:
+		return
+	var col := _fx_color(str(info.get("color", "white")))
+	var node := Vfx.projectile(str(info.kind), col)
+	entities.add_child(node)
+	var dir: Vector3 = info.dir
+	var up := Vector3.UP if absf(dir.y) < 0.95 else Vector3.FORWARD
+	node.global_transform = Transform3D(Basis.looking_at(dir, up).rotated(dir, float(info.get("roll", 0.0))), info.pos)
+	_client_proj[int(info.id)] = {"node": node, "pos": info.pos, "dir": dir, "speed": float(info.speed),
+		"left": float(info.range), "kind": str(info.kind), "color": col, "spike": 0.0}
+	if info.kind == "fissure":
+		Vfx.spike(entities, Vector3(info.pos.x, info.pos.y - 0.5, info.pos.z), col)
+
+
+@rpc("authority", "call_remote", "reliable")
+func fx_proj_end(id: int, pos: Vector3, hit: bool) -> void:
+	if Net.dedicated:
+		return
+	var p: Dictionary = _client_proj.get(id, {})
+	_client_proj.erase(id)
+	if p.is_empty():
+		return
+	if is_instance_valid(p.node):
+		p.node.queue_free()
+	if not hit and p.kind != "fissure":
+		Fx.sparks(entities, pos, p.color, 6, 2.5, 0.25)
+
+
+@rpc("authority", "call_remote", "reliable")
+func fx_rain(pos: Vector3, radius: float, pulses: int, delay: float, interval: float) -> void:
+	if Net.dedicated:
+		return
+	Vfx.rain(entities, pos, radius, pulses, delay, interval, _fx_color("accent"))
+
+
+func _fx_color(key: String) -> Color:
+	match key:
+		"gold":
+			return Color(1.0, 0.8, 0.38)
+		"violet":
+			return Color(0.72, 0.5, 1.0)
+		"accent":
+			return GameData.UI_ACCENT
+	return Color(0.9, 0.95, 1.0)
+
+
+## Move projectile visuals between the server's start and end events.
+func _step_client_proj(delta: float) -> void:
+	for id in _client_proj.keys():
+		var p: Dictionary = _client_proj[id]
+		if not is_instance_valid(p.node):
+			_client_proj.erase(id)
+			continue
+		var step := minf(float(p.speed) * delta, maxf(float(p.left), 0.0))
+		p.pos = (p.pos as Vector3) + (p.dir as Vector3) * step
+		p.left = float(p.left) - step
+		p.node.global_position = p.pos
+		if p.kind == "fissure":
+			p.spike = float(p.spike) + step
+			if p.spike >= 0.75:
+				p.spike = 0.0
+				Vfx.spike(entities, (p.pos as Vector3) - Vector3(0, 0.5, 0), p.color)
+		if float(p.left) <= 0.0:
+			# Waiting for the server's end event; give up if it never comes.
+			p["idle"] = float(p.get("idle", 0.0)) + delta
+			if float(p.idle) > 0.8:
+				p.node.queue_free()
+				_client_proj.erase(id)

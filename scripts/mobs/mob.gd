@@ -56,6 +56,8 @@ func setup(data: Dictionary) -> void:
 	model.build(GameData.look_from_palette(def.palette), "warden" if is_boss else "husk")
 	model.scale = Vector3.ONE * s
 	model.rotation.y = facing
+	model.mob = true
+	model.fx_tint = def_palette().accent
 	_decorate()
 	build_overhead(2.2 * s + 0.1, true)
 
@@ -298,7 +300,7 @@ func rpc_strike(pose: String, hits: Array, duration: float) -> void:
 		var vis: Array = []
 		for h in hits:
 			vis.append(maxf(float(h), 0.07))
-		model.play_attack(pose, vis, duration, 0.0, 0.0, true)
+		model.play_attack(pose, vis, duration, true)
 
 
 @rpc("authority", "call_local", "reliable")
