@@ -8,6 +8,7 @@ uniform float thickness = 0.012;
 uniform int hide_mask = 0;
 uniform float use_regions = 0.0;
 uniform float fade = 0.0;
+uniform float fade_height = 2.4;
 
 varying float region;
 varying float world_y;
@@ -28,7 +29,7 @@ void fragment() {
 			discard;
 		}
 	}
-	if (fade > 0.0 && world_y < fade * 2.4 - 0.2) {
+	if (fade > 0.0 && world_y < fade * fade_height - 0.2) {
 		discard;
 	}
 	ALBEDO = outline_color.rgb;

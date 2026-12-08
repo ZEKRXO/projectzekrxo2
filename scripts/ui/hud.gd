@@ -124,10 +124,36 @@ func _draw_hud() -> void:
 		_draw_arts(c, p, size)
 		_draw_boss(c, p, size)
 		_draw_lock(c, p)
+		_draw_crosshair(c, p, size)
 		if help_visible:
 			_draw_help(c, size)
 	_draw_vignette(c, p, size)
 	_draw_banner(c, size)
+
+
+## Bow and staff: a crosshair while aiming; the bow's draw fills a ring
+## around it and flashes when the shot is fully charged.
+func _draw_crosshair(c: Control, p: Player, size: Vector2) -> void:
+	if not p.is_ranged() or p.aiming < 0.2:
+		return
+	var center := size * 0.5
+	var a := clampf(p.aiming, 0.0, 1.0)
+	var col := Color(1, 1, 1, 0.85 * a)
+	var gap := 7.0
+	for d in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+		c.draw_line(center + d * gap, center + d * (gap + 9.0), Color(0.05, 0.06, 0.1, 0.5 * a), 4.0)
+		c.draw_line(center + d * gap, center + d * (gap + 9.0), col, 2.0)
+	c.draw_circle(center, 1.8, col)
+	var dp := p.draw_progress()
+	if dp >= 0.0:
+		var full := dp >= 0.999
+		var ring_col := GameData.UI_GOLD if full else GameData.UI_ACCENT
+		c.draw_arc(center, 22.0, 0.0, TAU, 48, Color(0, 0, 0, 0.35 * a), 4.0)
+		if dp > 0.0:
+			c.draw_arc(center, 22.0, -PI * 0.5, -PI * 0.5 + TAU * dp, 48, ring_col, 3.0)
+		if full:
+			var pulse := 0.5 + 0.5 * sin(_time * 14.0)
+			c.draw_arc(center, 27.0 + pulse * 2.0, 0.0, TAU, 48, Color(ring_col.r, ring_col.g, ring_col.b, 0.5 * pulse), 2.0)
 
 
 func _font(bold := true) -> Font:
@@ -345,7 +371,13 @@ func _draw_lock(c: Control, p: Player) -> void:
 
 
 func _draw_help(c: Control, size: Vector2) -> void:
-	var lines := ["WASD move  ·  Space jump  ·  Shift tap dodge, hold sprint", "LMB 5-hit combo  ·  R heavy / crit  ·  F block, tap to parry",
+	var lmb := "LMB combo"
+	var p := player()
+	if p and p.weapon_kind == "bow":
+		lmb = "LMB tap to shoot, hold to draw"
+	elif p and p.weapon_kind == "staff":
+		lmb = "LMB cast"
+	var lines := ["WASD move  ·  Space jump  ·  Shift tap dodge, hold sprint", lmb + "  ·  R special  ·  F block, tap to parry",
 		"Hold 1-4 charge Art, release when full  ·  Q / MMB lock on", "Tab the Lens  ·  Esc free mouse  ·  F1 hide help"]
 	var y := size.y - 24.0 - lines.size() * 20
 	c.draw_style_box(_panel_box(Color(0.08, 0.1, 0.14, 0.45), 10), Rect2(18, y - 20, 470, lines.size() * 20 + 12))

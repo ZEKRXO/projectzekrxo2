@@ -8,7 +8,7 @@ uniform float hold = 0.3;               // share of lifetime spent fully visible
 uniform vec4 color : source_color = vec4(1.0, 0.24, 0.1, 1.0);
 uniform float crit = 0.0;               // crits flash white at the centre first
 uniform float dot_density = 70.0;
-uniform float intensity = 3.0;
+uniform float intensity = 1.5;
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -32,9 +32,9 @@ void fragment() {
 	float reveal = step(uv.x, progress * 14.0 + 0.02); // fast sweep along the cut
 
 	float flash = crit * (1.0 - smoothstep(0.0, 0.12, progress));
-	vec3 c = mix(color.rgb, vec3(1.0, 0.95, 0.9), core * 0.45 + flash * core);
+	vec3 c = mix(color.rgb, vec3(1.0, 0.95, 0.9), core * 0.2 + flash * core);
 
-	float a = (core * mix(dots, 1.0, 0.25 * (1.0 - fade_t)) * alive + glow * 0.28 * (1.0 - fade_t)) * reveal;
+	float a = (core * mix(dots, 1.0, 0.25 * (1.0 - fade_t)) * alive + glow * 0.12 * (1.0 - fade_t)) * reveal;
 	ALBEDO = c * intensity * a;
 	ALPHA = clamp(a, 0.0, 1.0);
 }

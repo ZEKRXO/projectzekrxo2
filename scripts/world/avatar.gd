@@ -67,6 +67,8 @@ var stance := "unarmed"
 
 var skeleton: Skeleton3D
 var tree: AnimationTree
+var _pivot: Node3D
+var _shape: AvatarShape
 var parts := {}                    # mesh name -> MeshInstance3D
 var _mats: Array[ShaderMaterial] = []
 var _face: ShaderMaterial
@@ -117,31 +119,64 @@ var _glow_color := Color(0.42, 0.88, 0.82)
 var _fade_t := -1.0
 var _fade_len := 1.4
 var _rng := RandomNumberGenerator.new()
+var _pause_t := 0.0
+var _fade_delay := 0.6
 
 
 func build(look_in: Dictionary, weapon := "", dual_wield := false) -> void:
-	look = GameData.sanitize_look(look_in)
-	body_type = "m" if str(look.get("body", "f")) == "m" else "f"
+	var new_look := GameData.sanitize_look(look_in)
+	var bt := "m" if str(new_look.get("body", "f")) == "m" else "f"
 	_rng.randomize()
-	var pivot := Node3D.new()
-	pivot.name = "Pivot"
-	pivot.rotation.y = PI
-	add_child(pivot)
+	if skeleton == null or bt != body_type:
+		_make_body(bt)
+	look = new_look
+	apply_look()
+	set_weapon(weapon, dual_wield)
+
+
+## Load the body and its animation tree (again only when the body type changes).
+func _make_body(bt: String) -> void:
+	body_type = bt
+	if _pivot:
+		_pivot.free()
+	parts.clear()
+	_weapon_r = null
+	_weapon_l = null
+	_act = {}
+	_prev = {}
+	_w = 0.0
+	_gait = "idle"
+	_air = false
+	_stance_now = ""
+	_pivot = Node3D.new()
+	_pivot.name = "Pivot"
+	_pivot.rotation.y = PI
+	add_child(_pivot)
 	var scene: Node3D = (load(BODIES[body_type]) as PackedScene).instantiate()
 	scene.name = "Body"
-	pivot.add_child(scene)
+	_pivot.add_child(scene)
 	skeleton = scene.find_child("Skeleton3D", true, false)
 	for c in skeleton.get_children():
 		if c is MeshInstance3D:
 			parts[String(c.name)] = c
 			c.visible = false
-	var hs := lerpf(0.93, 1.06, float(look.get("height", 0.5)))
-	pivot.scale = Vector3.ONE * hs
 	_build_tree(scene)
-	_build_materials()
 	_attach_hands()
-	set_weapon(weapon, dual_wield)
-	_apply_shape()
+	_shape = AvatarShape.new()
+	skeleton.add_child(_shape)
+
+
+## Re-dress and re-colour from `look` without reloading the body: the creator
+## calls this on every slider move.
+func apply_look() -> void:
+	for mi in parts.values():
+		(mi as MeshInstance3D).visible = false
+	_mats.clear()
+	_build_materials()
+	_pivot.scale = Vector3.ONE * lerpf(0.93, 1.06, float(look.get("height", 0.5)))
+	_shape.build = float(look.get("build", 0.5))
+	_shape.head = float(look.get("head", 0.5))
+	_fx_last = Vector4(-1, -1, -1, -1)
 
 
 # ---------------------------------------------------------------- materials
@@ -248,14 +283,6 @@ func _show(part: String, mat: Material) -> void:
 	mi.visible = true
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-
-
-## Height, build and head size through bone scales applied after animation.
-func _apply_shape() -> void:
-	var shape := AvatarShape.new()
-	shape.build = float(look.get("build", 0.5))
-	shape.head = float(look.get("head", 0.5))
-	skeleton.add_child(shape)
 
 
 # ---------------------------------------------------------------- animation tree
@@ -443,6 +470,16 @@ func stop_action(fade_out := 0.2) -> void:
 	_fade = fade_out
 
 
+func clip_length(clip: String) -> float:
+	var lib: AnimationLibrary = tree.get_animation_library(LIB)
+	return lib.get_animation(clip).length if lib.has_animation(clip) else 0.0
+
+
+## Freeze briefly when struck (the attacker's hit-stop has its own timer).
+func hit_pause(duration := 0.07) -> void:
+	_pause_t = maxf(_pause_t, duration)
+
+
 func is_acting() -> bool:
 	return not _act.is_empty() and _w_target > 0.0
 
@@ -467,13 +504,15 @@ func _warp(knots: Array, t: float) -> float:
 func _process(delta: float) -> void:
 	if tree == null:
 		return
-	var dt := delta * time_scale
+	_pause_t = maxf(_pause_t - delta, 0.0)
+	var ts := minf(time_scale, 0.05) if _pause_t > 0.0 else time_scale
+	var dt := delta * ts
 	_update_actions(dt)
 	_update_locomotion(delta)
 	_update_face(delta)
 	_update_fx(delta)
 	_update_bow()
-	_p("speed/scale", time_scale)
+	_p("speed/scale", ts)
 
 
 func _update_actions(dt: float) -> void:
@@ -737,13 +776,34 @@ func blade_points() -> Array:
 	return [t * Vector3(0, 0.15, 0), t * Vector3(0, 0.15 + len, 0)]
 
 
+## Which hand a spell leaves from: "" or "staff" (the staff head), "l" (the
+## free hand) or "both" (between the hands). Set by the owner per move.
+var cast_hand := ""
+
+
 ## Where spells and arrows leave from.
 func muzzle() -> Vector3:
+	if weapon_kind == "bow" and _hand_l:
+		return _hand_l.global_position - global_basis.z * 0.12
+	match cast_hand:
+		"l":
+			return _hand_l.global_position - global_basis.z * 0.15
+		"both":
+			return (_hand_l.global_position + _hand_r.global_position) * 0.5 - global_basis.z * 0.25
 	if is_instance_valid(_staff_tip):
 		return _staff_tip.global_position
 	if _hand_r:
 		return _hand_r.global_position
 	return global_position + Vector3(0, 1.3, 0)
+
+
+## Node that charge-up motes gather on.
+func fx_anchor() -> Node3D:
+	if weapon_kind == "bow":
+		return _hand_l
+	if weapon_kind == "staff":
+		return _staff_tip if cast_hand in ["", "staff"] and is_instance_valid(_staff_tip) else _hand_l
+	return _hand_r
 
 
 func hand_position(right := true) -> Vector3:
@@ -797,9 +857,10 @@ func set_glow(amount: float, color := Color(0.42, 0.88, 0.82)) -> void:
 	_glow_color = color
 
 
-func dissolve(duration := 1.4) -> void:
+func dissolve(duration := 1.4, delay := 0.6) -> void:
 	_fade_t = 0.0
 	_fade_len = duration
+	_fade_delay = delay
 	expression = "dead"
 
 
@@ -811,7 +872,7 @@ func _update_fx(delta: float) -> void:
 	var fade := 0.0
 	if _fade_t >= 0.0:
 		_fade_t += delta
-		fade = clampf((_fade_t - 0.6) / _fade_len, 0.0, 1.0)
+		fade = clampf((_fade_t - _fade_delay) / _fade_len, 0.0, 1.0)
 	var key := Vector4(_flash, _glow, fade, _glow_color.h)
 	if key == _fx_last:
 		return

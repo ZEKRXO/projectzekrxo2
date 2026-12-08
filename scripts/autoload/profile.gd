@@ -38,7 +38,7 @@ func create_character(char_name: String, look: Dictionary = {}, weapon := "sword
 	if not GameData.WEAPONS.has(weapon):
 		weapon = "sword"
 	character = {"name": char_name, "level": 1, "xp": 0, "highest_floor": 1,
-		"stat_points": 0, "stats": {"str": 0, "agi": 0, "vit": 0, "dex": 0},
+		"stat_points": 0, "stats": {"str": 0, "agi": 0, "vit": 0, "dex": 0, "int": 0},
 		"look": GameData.sanitize_look(look if not look.is_empty() else GameData.default_look()),
 		"weapon": weapon, "sigil": "", "parries": 0, "mastery": {},
 		"created": Time.get_datetime_string_from_system()}

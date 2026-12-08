@@ -26,6 +26,9 @@ uniform float glow = 0.0;
 uniform int hide_mask = 0;
 uniform float use_regions = 0.0;
 uniform float fade = 0.0;              // death: dissolve from the feet up
+uniform float fade_height = 2.4;       // how tall the body is, for the dissolve
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap;
+uniform float use_tex = 0.0;           // 1: colour from albedo_tex (palette-textured models)
 
 varying float region;
 varying float world_y;
@@ -46,11 +49,14 @@ void fragment() {
 	}
 	if (fade > 0.0) {
 		float n = hash(floor(UV * 60.0 + vec2(world_y * 13.0)));
-		if (world_y < fade * 2.4 - 0.2 + n * 0.25) {
+		if (world_y < fade * fade_height - 0.2 + n * 0.25) {
 			discard;
 		}
 	}
 	vec3 col = albedo.rgb;
+	if (use_tex > 0.5) {
+		col *= texture(albedo_tex, UV).rgb;
+	}
 	if (gradient > 0.0) {
 		col = mix(col, albedo2.rgb, gradient * smoothstep(grad_top, grad_bottom, 1.0 - UV.y));
 	}
@@ -72,7 +78,7 @@ void fragment() {
 		EMISSION += glow_color.rgb * glow * (0.25 + 1.4 * rim);
 	}
 	if (fade > 0.0) {
-		float edge = smoothstep(0.12, 0.0, abs(world_y - (fade * 2.4 - 0.2)));
+		float edge = smoothstep(0.12, 0.0, abs(world_y - (fade * fade_height - 0.2)));
 		EMISSION += vec3(0.75, 0.92, 1.0) * edge * 3.0;
 	}
 }

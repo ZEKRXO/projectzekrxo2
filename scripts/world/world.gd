@@ -121,7 +121,7 @@ func srv_spawn_player(info: Dictionary) -> void:
 		spent += st[k]
 	var budget := GameData.STAT_POINTS_PER_LEVEL * (lvl - 1)
 	if spent > budget:
-		st = {"str": 0, "agi": 0, "vit": 0, "dex": 0}
+		st = {"str": 0, "agi": 0, "vit": 0, "dex": 0, "int": 0}
 		spent = 0
 	var weapon := str(info.get("weapon", "sword"))
 	if not GameData.WEAPONS.has(weapon):
@@ -211,6 +211,17 @@ func resolve_attack(attacker: Entity, atk: Dictionary, idx := 0, aim := Vector3.
 	if atk.has("rain"):
 		_start_rain(attacker, atk, aim)
 		return 0
+	if atk.has("meteor"):
+		_start_meteor(attacker, atk, aim)
+		return 0
+	if atk.has("zap"):
+		_chain_lightning(attacker, atk, aim)
+		return 0
+	if atk.has("heal"):
+		_heal_around(attacker, atk)
+		return 0
+	if atk.has("nova"):
+		_all(&"fx_nova", attacker.global_position, float(atk.nova.radius))
 	var origin := attacker.global_position
 	var fwd := attacker.forward()
 	var reach := float(atk.range)
@@ -321,6 +332,8 @@ func _apply_hit(attacker: Entity, t: Entity, atk: Dictionary, idx := 0, src := V
 		attacker.gain_mastery(GameData.MASTERY_XP_ART if atk.has("charge") else GameData.MASTERY_XP_HIT)
 	if t is Mob:
 		var m := t as Mob
+		if atk.has("nova"):
+			m.slow_until = now + float(atk.nova.slow)
 		m.take_poise(float(atk.poise))
 		if attacker is Player:
 			m.contributors[attacker.peer_id] = float(m.contributors.get(attacker.peer_id, 0.0)) + dmg
@@ -414,7 +427,12 @@ var _client_proj := {}           # id -> visual state, on every peer
 func _fire(attacker: Entity, atk: Dictionary, idx: int, aim: Vector3) -> void:
 	var p: Dictionary = atk.proj
 	var s := attacker.scale_factor()
-	var origin := attacker.global_position + Vector3(0, 1.32 * s, 0) + attacker.forward() * 0.45
+	var origin := attacker.global_position + Vector3(0, 1.38 * s, 0) + attacker.forward() * 0.5
+	match str(atk.get("hand", "")):
+		"l":
+			origin += attacker.forward().cross(Vector3.UP) * -0.28
+		"staff":
+			origin += Vector3(0, 0.25, 0) + attacker.forward() * 0.3
 	var dir := attacker.forward()
 	if aim != Vector3.ZERO:
 		var to := aim - origin
@@ -430,6 +448,11 @@ func _fire(attacker: Entity, atk: Dictionary, idx: int, aim: Vector3) -> void:
 	var count := int(p.get("count", 1))
 	var spread := float(p.get("spread", 0.0))
 	var color := "accent" if atk.has("charge") else ("gold" if count > 1 or p.kind == "lance" else "white")
+	match str(p.kind):
+		"bolt":
+			color = "violet"
+		"fireball":
+			color = "fire"
 	for i in count:
 		var yaw := deg_to_rad(spread * (float(i) - float(count - 1) * 0.5))
 		_spawn_proj(attacker, atk, str(p.kind), origin, dir.rotated(Vector3.UP, yaw), float(p.speed), float(p.range),
@@ -443,8 +466,10 @@ func _spawn_proj(owner: Entity, atk: Dictionary, kind: String, origin: Vector3, 
 	a["_mult"] = mult
 	if kind == "air_slash":
 		a.erase("backstab")
+	var p: Dictionary = atk.get("proj", {})
 	_projectiles.append({"id": _proj_serial, "owner": owner, "atk": a, "pos": origin, "dir": dir, "speed": speed,
-		"left": travel, "radius": radius, "pierce": pierce, "hit": {}, "idx": idx, "kind": kind})
+		"left": travel, "radius": radius, "pierce": pierce, "hit": {}, "idx": idx, "kind": kind,
+		"home": float(p.get("home", 0.0)) if kind in ["bolt"] else 0.0, "blast": float(p.get("blast", 0.0)) if kind == "fireball" else 0.0})
 	_all(&"fx_proj", {"id": _proj_serial, "kind": kind, "pos": origin, "dir": dir, "speed": speed, "range": travel,
 		"color": color, "roll": roll})
 
@@ -462,6 +487,8 @@ func _step_projectiles(delta: float) -> void:
 	for pr in _projectiles.duplicate():
 		var owner: Entity = pr.owner if is_instance_valid(pr.owner) else null
 		var step := minf(float(pr.speed) * delta, float(pr.left))
+		if float(pr.home) > 0.0 and owner:
+			pr.dir = _home_dir(owner, pr.pos, pr.dir, float(pr.home) * delta)
 		var a: Vector3 = pr.pos
 		var b: Vector3 = a + (pr.dir as Vector3) * step
 		var end := owner == null
@@ -497,16 +524,13 @@ func _step_projectiles(delta: float) -> void:
 		if end:
 			_projectiles.erase(pr)
 			_all(&"fx_proj_end", int(pr.id), b, hit_any)
+			if float(pr.blast) > 0.0 and owner:
+				_blast(owner, pr.atk, b, float(pr.blast), pr.hit)
 
 
 func _start_rain(attacker: Entity, atk: Dictionary, aim: Vector3) -> void:
 	var r: Dictionary = atk.rain
-	var at := attacker.global_position + attacker.forward() * float(r.distance)
-	if aim != Vector3.ZERO:
-		var flat := Vector3(aim.x - attacker.global_position.x, 0, aim.z - attacker.global_position.z)
-		if flat.length() > 2.5 and flat.length() < 18.0 and flat.normalized().dot(attacker.forward()) > 0.5:
-			at = attacker.global_position + flat
-	at.y = attacker.global_position.y
+	var at := _ground_spot(attacker, aim, float(r.distance), float(r.get("max", 18.0)))
 	var t := Time.get_ticks_msec() / 1000.0
 	_rains.append({"owner": attacker, "atk": atk, "pos": at, "radius": float(r.radius), "left": int(r.pulses),
 		"next": t + float(r.delay), "interval": float(r.interval)})
@@ -537,6 +561,148 @@ func _step_rains(_delta: float) -> void:
 				_apply_hit(owner, t, rn.atk, 0, (rn.pos as Vector3) + Vector3(0, 6, 0))
 		if int(rn.left) <= 0:
 			_rains.erase(rn)
+
+
+## Bolts curve gently toward the closest foe ahead of them.
+func _home_dir(owner: Entity, pos: Vector3, dir: Vector3, turn: float) -> Vector3:
+	var best: Entity = null
+	var best_d := 14.0
+	for c in entities.get_children():
+		var t := c as Entity
+		if t == null or t == owner or t.dead or (owner is Mob and t is Mob) or not _hostile(owner, t):
+			continue
+		var to := t.chest_point() - pos
+		var d := to.length()
+		if d < best_d and dir.angle_to(to) < 0.6:
+			best_d = d
+			best = t
+	if best == null:
+		return dir
+	var want := (best.chest_point() - pos).normalized()
+	return dir.slerp(want, clampf(turn, 0.0, 1.0)).normalized()
+
+
+## Can owner's spells hurt t? Players only hurt players where PvP is allowed.
+func _hostile(owner: Entity, t: Entity) -> bool:
+	if owner is Player and t is Player:
+		return _pvp_allowed(owner, t)
+	return not (owner is Mob and t is Mob)
+
+
+## Fireball: everything near the burst takes the hit (scaled down at the edge).
+func _blast(owner: Entity, atk: Dictionary, at: Vector3, radius: float, already: Dictionary) -> void:
+	_all(&"fx_explode", at, radius)
+	for c in entities.get_children():
+		var t := c as Entity
+		if t == null or t == owner or t.dead or already.has(t.name) or not _hostile(owner, t):
+			continue
+		var d := t.global_position.distance_to(at)
+		if d <= radius + t.hit_radius():
+			var a := atk.duplicate()
+			a["_mult"] = float(atk.get("_mult", 1.0)) * lerpf(1.0, 0.6, clampf(d / radius, 0.0, 1.0))
+			_apply_hit(owner, t, a, 0, at)
+
+
+func _start_meteor(attacker: Entity, atk: Dictionary, aim: Vector3) -> void:
+	var m: Dictionary = atk.meteor
+	var at := _ground_spot(attacker, aim, float(m.distance), float(m.max))
+	_all(&"fx_meteor", at, float(m.radius), float(m.delay))
+	var owner_ref: WeakRef = weakref(attacker)
+	get_tree().create_timer(float(m.delay)).timeout.connect(func():
+		var o: Entity = owner_ref.get_ref()
+		if o == null:
+			return
+		for c in entities.get_children():
+			var t := c as Entity
+			if t == null or t == o or t.dead or not _hostile(o, t):
+				continue
+			var d := Vector2(t.global_position.x - at.x, t.global_position.z - at.z).length()
+			if d <= float(m.radius) + t.hit_radius() and absf(t.global_position.y - at.y) < 3.0:
+				_apply_hit(o, t, atk, 0, at + Vector3(0, 4, 0)))
+
+
+## A spot on the ground where the player aimed, within reach and ahead.
+func _ground_spot(attacker: Entity, aim: Vector3, distance: float, max_dist: float) -> Vector3:
+	var at := attacker.global_position + attacker.forward() * distance
+	if aim != Vector3.ZERO:
+		var flat := Vector3(aim.x - attacker.global_position.x, 0, aim.z - attacker.global_position.z)
+		if flat.length() > max_dist:
+			flat = flat.normalized() * max_dist
+		if flat.length() > 1.5:
+			at = attacker.global_position + flat
+	at.y = attacker.global_position.y
+	var q := PhysicsRayQueryParameters3D.create(at + Vector3(0, 6, 0), at + Vector3(0, -12, 0), 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty():
+		at = hit.position
+	return at
+
+
+## Chain Lightning: strikes the foe under the aim, then leaps to the next.
+func _chain_lightning(attacker: Entity, atk: Dictionary, aim: Vector3) -> void:
+	var ch: Dictionary = atk.zap
+	var from := attacker.global_position + Vector3(0, 1.4, 0) + attacker.forward() * 0.5
+	var first: Entity = null
+	var best := INF
+	var dir := (aim - from).normalized() if aim != Vector3.ZERO else attacker.forward()
+	for c in entities.get_children():
+		var t := c as Entity
+		if t == null or t == attacker or t.dead or not _hostile(attacker, t):
+			continue
+		var to := t.chest_point() - from
+		if to.length() > float(ch.range):
+			continue
+		var ang := dir.angle_to(to.normalized())
+		if ang > 0.35:
+			continue
+		var score := ang * 30.0 + to.length()
+		if score < best:
+			best = score
+			first = t
+	var points := PackedVector3Array([from])
+	if first == null:
+		points.append(from + dir * minf(float(ch.range), 12.0))
+		_all(&"fx_lightning", points)
+		return
+	var hit := {}
+	var cur := first
+	var mult := 1.0
+	for j in int(ch.jumps) + 1:
+		hit[cur.name] = true
+		points.append(cur.chest_point())
+		var a := atk.duplicate()
+		a["_mult"] = mult
+		_apply_hit(attacker, cur, a, 0, points[points.size() - 2])
+		mult *= float(ch.falloff)
+		var next: Entity = null
+		var nd := float(ch.jump_range)
+		for c in entities.get_children():
+			var t := c as Entity
+			if t == null or t == attacker or t.dead or hit.has(t.name) or not _hostile(attacker, t):
+				continue
+			var d := t.global_position.distance_to(cur.global_position)
+			if d < nd:
+				nd = d
+				next = t
+		if next == null:
+			break
+		cur = next
+	_all(&"fx_lightning", points)
+
+
+## Healing Light: the caster and every player near them.
+func _heal_around(caster: Entity, atk: Dictionary) -> void:
+	var h: Dictionary = atk.heal
+	var power := 1.0
+	if caster is Player:
+		power = 1.0 + 0.03 * caster.stat("int")
+	for p in players():
+		if p.dead or p.global_position.distance_to(caster.global_position) > float(h.radius):
+			continue
+		if p != caster and caster is Player and (p.brand == GameData.Brand.BRANDED) != (caster.brand == GameData.Brand.BRANDED):
+			continue
+		p.hp = minf(p.hp + p.max_hp * float(h.amount) * power, p.max_hp)
+		_all(&"fx_heal", p.global_position)
 
 
 # ---------------------------------------------------------------- Sigils (server)
@@ -603,6 +769,11 @@ func fx_hit(target_name: String, point: Vector3, cut: Vector3, strength: float, 
 	Fx.slash_trail(t, point, cut, strength, crit, thrust)
 	if t is Entity and t.model:
 		t.model.hit_flash()
+		if t.model.has_method("hit_pause"):
+			t.model.hit_pause(0.05 + 0.06 * strength)
+	Sfx.play("hit_big" if strength > 0.6 or crit else "hit", point, 0.0)
+	if not thrust:
+		Sfx.play("slice", point, -6.0)
 	Fx.sparks(entities, point, Color(1.0, 0.45, 0.25), 10, 3.5, 0.3)
 	if hud:
 		hud.on_hit_event(t, point)
@@ -614,6 +785,7 @@ func fx_ring(pos: Vector3, kind: String) -> void:
 		return
 	Fx.ring(entities, pos, kind)
 	if kind == "block":
+		Sfx.play("block", pos)
 		Fx.sparks(entities, pos, Color(0.8, 0.82, 0.86), 12, 3.0, 0.3)
 
 
@@ -653,6 +825,44 @@ func fx_proj_end(id: int, pos: Vector3, hit: bool) -> void:
 		Fx.sparks(entities, pos, p.color, 6, 2.5, 0.25)
 
 
+@rpc("authority", "call_remote", "unreliable")
+func fx_explode(pos: Vector3, radius: float) -> void:
+	if Net.dedicated:
+		return
+	Vfx.explosion(entities, pos, radius, Vfx.color_of("fire"))
+	Sfx.play("explosion", pos, 2.0)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func fx_nova(pos: Vector3, radius: float) -> void:
+	if Net.dedicated:
+		return
+	Vfx.nova(entities, pos, radius, Vfx.color_of("ice"))
+
+
+@rpc("authority", "call_remote", "unreliable")
+func fx_heal(pos: Vector3) -> void:
+	if Net.dedicated:
+		return
+	Vfx.heal_at(entities, pos, Vfx.color_of("green"))
+
+
+@rpc("authority", "call_remote", "unreliable")
+func fx_lightning(points: PackedVector3Array) -> void:
+	if Net.dedicated:
+		return
+	for i in range(1, points.size()):
+		Vfx.lightning(entities, points[i - 1], points[i], Vfx.color_of("lightning"))
+	Sfx.play("lightning", points[points.size() - 1], 2.0)
+
+
+@rpc("authority", "call_remote", "reliable")
+func fx_meteor(pos: Vector3, radius: float, delay: float) -> void:
+	if Net.dedicated:
+		return
+	Vfx.meteor(entities, pos, radius, delay, Vfx.color_of("fire"))
+
+
 @rpc("authority", "call_remote", "reliable")
 func fx_rain(pos: Vector3, radius: float, pulses: int, delay: float, interval: float) -> void:
 	if Net.dedicated:
@@ -668,6 +878,8 @@ func _fx_color(key: String) -> Color:
 			return Color(0.72, 0.5, 1.0)
 		"accent":
 			return GameData.UI_ACCENT
+		"fire":
+			return Vfx.color_of("fire")
 	return Color(0.9, 0.95, 1.0)
 
 

@@ -18,7 +18,7 @@ var brand := 0                  # GameData.Brand
 var opened_until := 0.0         # parried: takes counter bonus damage until then
 var last_attacker_name := ""
 
-var model: Humanoid
+var model = null                # the body: Avatar for people, Beast for monsters
 var overhead: Node3D
 var _name_label: Label3D
 var _bar: MeshInstance3D

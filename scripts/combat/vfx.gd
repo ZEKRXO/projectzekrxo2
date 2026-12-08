@@ -1,7 +1,8 @@
 class_name Vfx
-## Attack and Art effects. Clips (AnimClips) name an effect at a clip time and
-## the Humanoid calls play() as the swing reaches it. Projectiles, rain and the
-## ground fissure are started by the World when the server reports them.
+## Attack, Art and spell effects. A move lists effects at times on its
+## timeline ("fx" in GameData.WEAPONS) and the player shows them as the move
+## reaches them. Projectiles, rain, meteors and the ground fissure are started
+## by the World when the server reports them.
 ## Starter moves stay modest: quick arcs, thin beams, small bursts.
 ##
 ## Positions in params are in the character's frame: x right, y up, -z ahead.
@@ -13,10 +14,11 @@ static var _ring_shader: Shader
 static var _soft_tex: Texture2D
 
 
-static func play(fx_name: String, h: Humanoid, params: Dictionary) -> void:
+static func play(fx_name: String, h: Node3D, params: Dictionary) -> void:
 	if Net.dedicated or h == null or not h.is_inside_tree():
 		return
-	var col := h.fx_color(str(params.get("color", "")))
+	var key := str(params.get("color", ""))
+	var col: Color = color_of(key) if key != "" or not h.has_method("fx_color") else h.fx_color(key)
 	match fx_name:
 		"arc":
 			arc(h, params.get("from", Vector3(0.9, 0.8, 0)), params.get("to", Vector3(-0.9, -0.8, 0)),
@@ -51,6 +53,21 @@ static func play(fx_name: String, h: Humanoid, params: Dictionary) -> void:
 			dust_wave(h)
 		"crack":
 			crack(h, col)
+		"muzzle":
+			muzzle(h, col, params.get("big", false), params.get("up", false))
+		"nova":
+			nova(_root(h), h.global_position, float(params.get("radius", 5.5)), col)
+		"heal":
+			heal(h, col)
+
+
+const COLORS := {"gold": Color(1.0, 0.8, 0.38), "violet": Color(0.72, 0.5, 1.0), "green": Color(0.45, 1.0, 0.6),
+	"red": Color(1.0, 0.36, 0.3), "white": Color(0.88, 0.97, 1.0), "accent": Color(0.5, 0.92, 0.86),
+	"ice": Color(0.6, 0.88, 1.0), "lightning": Color(0.7, 0.8, 1.0), "fire": Color(1.0, 0.55, 0.2)}
+
+
+static func color_of(key: String) -> Color:
+	return COLORS.get(key, COLORS["white"])
 
 
 # ---------------------------------------------------------------- building blocks
@@ -223,7 +240,7 @@ static func puffs(parent: Node, pos: Vector3, color: Color, amount: int, speed: 
 # ---------------------------------------------------------------- melee effects
 
 ## Crescent slash arc in front of the body. strong = an Art (brighter, coloured).
-static func arc(h: Humanoid, from: Vector3, to: Vector3, width: float, color: Color, strong: bool) -> void:
+static func arc(h: Node3D, from: Vector3, to: Vector3, width: float, color: Color, strong: bool) -> void:
 	var s := _scale(h)
 	var n := 22
 	var outer := PackedVector3Array()
@@ -245,7 +262,7 @@ static func arc(h: Humanoid, from: Vector3, to: Vector3, width: float, color: Co
 
 
 ## A thin beam straight ahead (stabs and lunges).
-static func thrust(h: Humanoid, length: float, color: Color, strong: bool) -> void:
+static func thrust(h: Node3D, length: float, color: Color, strong: bool) -> void:
 	var s := _scale(h)
 	var f := _frame(h)
 	var start := f * (Vector3(0.12, 1.2, -0.4) * s)
@@ -258,7 +275,7 @@ static func thrust(h: Humanoid, length: float, color: Color, strong: bool) -> vo
 
 
 ## Crossing Edge: the two cuts leave an X that flashes and fades.
-static func cross(h: Humanoid, color: Color) -> void:
+static func cross(h: Node3D, color: Color) -> void:
 	var f := _frame(h)
 	var s := _scale(h)
 	for d in [Vector2(1, 1), Vector2(-1, 1)]:
@@ -281,7 +298,7 @@ static func cross(h: Humanoid, color: Color) -> void:
 
 
 ## Rising Arc: a tall crescent that keeps climbing as it fades.
-static func crescent(h: Humanoid, color: Color) -> void:
+static func crescent(h: Node3D, color: Color) -> void:
 	var s := _scale(h)
 	var n := 20
 	var outer := PackedVector3Array()
@@ -303,7 +320,7 @@ static func crescent(h: Humanoid, color: Color) -> void:
 
 
 ## Dust kicked up at the feet.
-static func dust(h: Humanoid, small: bool) -> void:
+static func dust(h: Node3D, small: bool) -> void:
 	var f := _frame(h)
 	var s := _scale(h)
 	var pos := f * (Vector3(0, 0.08, -0.3) * s)
@@ -313,7 +330,7 @@ static func dust(h: Humanoid, small: bool) -> void:
 
 
 ## Speed lines left behind by a dash.
-static func streak(h: Humanoid, length: float, color: Color) -> void:
+static func streak(h: Node3D, length: float, color: Color) -> void:
 	var f := _frame(h)
 	var s := _scale(h)
 	var rng := RandomNumberGenerator.new()
@@ -329,7 +346,7 @@ static func streak(h: Humanoid, length: float, color: Color) -> void:
 
 
 ## Spinning cuts whip up a ring of wind that follows the character.
-static func wind_ring(h: Humanoid, radius: float, color: Color) -> void:
+static func wind_ring(h: Node3D, radius: float, color: Color) -> void:
 	var s := _scale(h)
 	var n := 32
 	var outer := PackedVector3Array()
@@ -363,7 +380,7 @@ static func wind_ring(h: Humanoid, radius: float, color: Color) -> void:
 
 
 ## A thin pillar of light as the character springs upward.
-static func streak_up(h: Humanoid, color: Color) -> void:
+static func streak_up(h: Node3D, color: Color) -> void:
 	var f := _frame(h)
 	var s := _scale(h)
 	var b := Basis(Vector3.RIGHT, PI * 0.5)    # beam -z -> up
@@ -375,7 +392,7 @@ static func streak_up(h: Humanoid, color: Color) -> void:
 
 
 ## Starfall: a bright burst and shockwave where the blade lands.
-static func star_impact(h: Humanoid, color: Color) -> void:
+static func star_impact(h: Node3D, color: Color) -> void:
 	var f := _frame(h)
 	var s := _scale(h)
 	var hit := f * (Vector3(0, 0.05, -1.4) * s)
@@ -387,7 +404,7 @@ static func star_impact(h: Humanoid, color: Color) -> void:
 
 
 ## Shade Cut: a smear of shadow left where the dash began.
-static func shadow(h: Humanoid) -> void:
+static func shadow(h: Node3D) -> void:
 	var f := _frame(h)
 	var s := _scale(h)
 	puffs(_root(h), f.origin + Vector3(0, 0.9, 0) * s, Color(0.16, 0.1, 0.24, 0.75), 16, 2.2, 0.6, 0.6 * s, false, true,
@@ -396,7 +413,7 @@ static func shadow(h: Humanoid) -> void:
 
 
 ## Thousand Fangs: short slash marks flicker in front.
-static func fangs(h: Humanoid, color: Color) -> void:
+static func fangs(h: Node3D, color: Color) -> void:
 	var f := _frame(h)
 	var s := _scale(h)
 	var rng := RandomNumberGenerator.new()
@@ -419,8 +436,12 @@ static func fangs(h: Humanoid, color: Color) -> void:
 
 
 ## Motes of light drawn into the weapon hand (charging a big move).
-static func gather(h: Humanoid, color: Color, small: bool) -> void:
-	var target: Node3D = h.palm_l if h.bow else h.palm_r
+static func gather(h: Node3D, color: Color, small: bool) -> void:
+	var target: Node3D = null
+	if h.has_method("fx_anchor"):
+		target = h.fx_anchor()
+	elif "palm_r" in h:
+		target = h.palm_l if h.bow else h.palm_r
 	if target == null:
 		return
 	var p := CPUParticles3D.new()
@@ -455,7 +476,7 @@ static func gather(h: Humanoid, color: Color, small: bool) -> void:
 
 
 ## Heartseeker: a ring bursts outward where the thrust lands.
-static func pierce_ring(h: Humanoid, color: Color) -> void:
+static func pierce_ring(h: Node3D, color: Color) -> void:
 	var f := _frame(h)
 	var s := _scale(h)
 	var at := f * (Vector3(0.1, 1.2, -1.9) * s)
@@ -465,7 +486,7 @@ static func pierce_ring(h: Humanoid, color: Color) -> void:
 
 
 ## Ground slam: shockwave, dust and a few chunks of earth.
-static func slam(h: Humanoid, color: Color, big: bool) -> void:
+static func slam(h: Node3D, color: Color, big: bool) -> void:
 	var f := _frame(h)
 	var s := _scale(h)
 	var hit := f * (Vector3(0, 0.05, -1.2 if not big else 0.0) * s)
@@ -506,7 +527,7 @@ static func _rocks(parent: Node, at: Vector3, count: int, s: float) -> void:
 
 
 ## Iron Wake: dust rolls out along the sweep, right to left.
-static func dust_wave(h: Humanoid) -> void:
+static func dust_wave(h: Node3D) -> void:
 	var f := _frame(h)
 	var s := _scale(h)
 	var root := _root(h)
@@ -521,7 +542,7 @@ static func dust_wave(h: Humanoid) -> void:
 
 
 ## Bulwark Break: the ground cracks where the blow lands.
-static func crack(h: Humanoid, color: Color) -> void:
+static func crack(h: Node3D, color: Color) -> void:
 	var f := _frame(h)
 	var s := _scale(h)
 	var hit := f * (Vector3(0, 0.04, -1.3) * s)
@@ -623,6 +644,40 @@ static func projectile(kind: String, color: Color) -> Node3D:
 			mi.material_override = m
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			root.add_child(mi)
+		"bolt", "fireball":
+			var fire := kind == "fireball"
+			var core := MeshInstance3D.new()
+			var sph := SphereMesh.new()
+			sph.radius = 0.22 if fire else 0.13
+			sph.height = sph.radius * 2.0
+			sph.radial_segments = 12
+			sph.rings = 6
+			core.mesh = sph
+			var cm := StandardMaterial3D.new()
+			cm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			cm.albedo_color = Color(1.0, 0.95, 0.85) if fire else color.lerp(Color.WHITE, 0.6)
+			core.material_override = cm
+			core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(core)
+			var halo := ring(root, Transform3D(), 0.9 if fire else 0.55, color, 0.0, 0.5, 2.4, 0.5)
+			(halo.material_override as ShaderMaterial).set_shader_parameter("billboard", 1.0)
+			(halo.material_override as ShaderMaterial).set_shader_parameter("hold", 1.0)
+			var tm := _ribbon_mat(color, 2.2, 0.0)
+			tm.set_shader_parameter("head", 1.8)
+			tm.set_shader_parameter("tail", 1.0)
+			var tail := MeshInstance3D.new()
+			tail.mesh = _beam_mesh(0.34 if fire else 0.16)
+			tail.material_override = tm
+			tail.rotation_degrees = Vector3(0, 180, 0)
+			tail.scale = Vector3(1, 1, 1.6 if fire else 1.1)
+			tail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(tail)
+			var embers := puffs(root, Vector3.ZERO, Color(color.r, color.g, color.b, 0.8), 24, 0.6, 0.35,
+				0.18 if fire else 0.09, true, false, Vector3.ZERO)
+			embers.one_shot = false
+			embers.local_coords = false
+			embers.explosiveness = 0.0
+			embers.finished.disconnect(embers.queue_free)
 		"fissure":
 			pass    # the World leaves cracks and spikes along its path
 	return root
@@ -688,3 +743,153 @@ static func rain(parent: Node, pos: Vector3, radius: float, pulses: int, delay: 
 			t2.tween_callback(func(): Fx.sparks(parent, at, color, 4, 2.0, 0.2))
 			t2.tween_method(func(v: float): m.set_shader_parameter("fade", v), 0.0, 1.0, 0.15)
 			t2.tween_callback(mi.queue_free)
+
+
+# ---------------------------------------------------------------- spells and shots
+
+## A flash where a shot or spell leaves the weapon: ring and motes.
+static func muzzle(h: Node3D, color: Color, big: bool, up: bool) -> void:
+	var at: Vector3 = h.muzzle() if h.has_method("muzzle") else h.global_position + Vector3(0, 1.3, 0)
+	var f := _frame(h)
+	var dir := (Vector3.UP if up else -f.basis.z).normalized()
+	var b := Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.9 else Vector3.FORWARD)
+	ring(_root(h), Transform3D(b, at + dir * 0.15), 0.9 if big else 0.55, color, 0.22, 0.1, 2.6, 0.0)
+	if big:
+		ring(_root(h), Transform3D(b, at + dir * 0.45), 0.6, Color.WHITE, 0.18, 0.12, 2.2, 0.0)
+	puffs(_root(h), at, Color(color.r, color.g, color.b, 0.9), 8 if big else 5, 3.0, 0.3, 0.16, true, false, Vector3.ZERO)
+
+
+## Frost Nova: a ring of ice races outward along the ground, shards pop up.
+static func nova(parent: Node, pos: Vector3, radius: float, color: Color) -> void:
+	ground_ring(parent, pos, radius, color, 0.45, 0.09)
+	ground_ring(parent, pos, radius * 0.7, Color.WHITE, 0.35, 0.05)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(color.r * 0.9 + 0.1, color.g * 0.9 + 0.1, 1.0, 0.85)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.emission_enabled = true
+	mat.emission = color * 0.6
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	for i in 14:
+		var ang := float(i) / 14.0 * TAU + rng.randf_range(-0.15, 0.15)
+		var d := rng.randf_range(0.55, 0.95) * radius
+		var at := pos + Vector3(cos(ang) * d, 0.0, sin(ang) * d)
+		var mi := MeshInstance3D.new()
+		var c := CylinderMesh.new()
+		c.top_radius = 0.0
+		c.bottom_radius = rng.randf_range(0.12, 0.22)
+		c.height = rng.randf_range(0.6, 1.1)
+		c.radial_segments = 4
+		mi.mesh = c
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(mi)
+		mi.global_position = at - Vector3(0, 0.6, 0)
+		mi.rotation = Vector3(rng.randf_range(-0.4, 0.4), rng.randf() * TAU, rng.randf_range(-0.4, 0.4))
+		var tw := mi.create_tween()
+		tw.tween_interval(d / radius * 0.16)
+		tw.tween_property(mi, "global_position:y", at.y + 0.15, 0.08).set_ease(Tween.EASE_OUT)
+		tw.tween_interval(0.5)
+		tw.tween_property(mi, "scale", Vector3.ONE * 0.01, 0.35).set_ease(Tween.EASE_IN)
+		tw.tween_callback(mi.queue_free)
+	puffs(parent, pos + Vector3(0, 0.2, 0), Color(0.85, 0.95, 1.0, 0.6), 18, 7.0, 0.6, 0.5)
+
+
+## Healing Light: motes rise around the caster inside a soft ring.
+static func heal(h: Node3D, color: Color) -> void:
+	heal_at(_root(h), h.global_position, color)
+
+
+static func heal_at(parent: Node, pos: Vector3, color: Color) -> void:
+	ground_ring(parent, pos, 1.3, color, 0.8, 0.05)
+	puffs(parent, pos + Vector3(0, 0.3, 0), Color(color.r, color.g, color.b, 0.9), 16, 1.2, 1.1, 0.12, true, false,
+		Vector3(0, 2.2, 0))
+
+
+## Fireball and meteor blast: flash, fire ring, smoke and embers.
+static func explosion(parent: Node, pos: Vector3, radius: float, color: Color) -> void:
+	ground_ring(parent, pos, radius, color, 0.45, 0.1)
+	var flash := ring(parent, Transform3D(Basis(), pos + Vector3(0, 0.6, 0)), radius * 1.1, Color(1.0, 0.85, 0.6), 0.25,
+		0.5, 3.0, 0.6)
+	(flash.material_override as ShaderMaterial).set_shader_parameter("billboard", 1.0)
+	puffs(parent, pos + Vector3(0, 0.4, 0), Color(1.0, 0.55, 0.2, 0.9), 22, radius * 2.2, 0.45, 0.7, true, false,
+		Vector3(0, 1.5, 0))
+	puffs(parent, pos + Vector3(0, 0.5, 0), Color(0.3, 0.27, 0.26, 0.6), 14, radius * 1.4, 1.1, 1.1, false, false,
+		Vector3(0, 1.2, 0))
+	Fx.sparks(parent, pos + Vector3(0, 0.5, 0), Color(1.0, 0.7, 0.3), 24, 9.0, 0.6, true)
+
+
+## Lightning between two points: a jagged bright line that flickers out.
+static func lightning(parent: Node, a: Vector3, b: Vector3, color: Color) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var pts := PackedVector3Array()
+	var n := 10
+	var dir := b - a
+	var side := dir.cross(Vector3.UP).normalized()
+	if side.length() < 0.1:
+		side = Vector3.RIGHT
+	var up := side.cross(dir).normalized()
+	for i in n + 1:
+		var t := float(i) / float(n)
+		var jitter := Vector3.ZERO if i == 0 or i == n else (side * rng.randf_range(-0.35, 0.35) + up * rng.randf_range(-0.35, 0.35))
+		pts.append(a.lerp(b, t) + jitter)
+	var im := ImmediateMesh.new()
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_color = Color(color.r * 1.6, color.g * 1.6, color.b * 1.8)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi := MeshInstance3D.new()
+	mi.mesh = im
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	mi.global_transform = Transform3D.IDENTITY
+	for w in [0.09, 0.03]:
+		im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+		for i in pts.size():
+			var p: Vector3 = pts[i]
+			im.surface_add_vertex(p - up * w)
+			im.surface_add_vertex(p + up * w)
+		im.surface_end()
+		im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+		for i in pts.size():
+			var p: Vector3 = pts[i]
+			im.surface_add_vertex(p - side * w)
+			im.surface_add_vertex(p + side * w)
+		im.surface_end()
+	var tw := mi.create_tween()
+	tw.tween_interval(0.06)
+	tw.tween_callback(func(): mi.visible = false)
+	tw.tween_interval(0.04)
+	tw.tween_callback(func(): mi.visible = true)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.2)
+	tw.tween_callback(mi.queue_free)
+	Fx.sparks(parent, b, color, 8, 4.0, 0.25)
+
+
+## Meteor: a marker on the ground, then a burning star falls onto it.
+static func meteor(parent: Node, pos: Vector3, radius: float, delay: float, color: Color) -> void:
+	var marker := ground_ring(parent, pos, radius, color, 0.0, 0.04)
+	var mm := marker.material_override as ShaderMaterial
+	mm.set_shader_parameter("hold", 1.0)
+	mm.set_shader_parameter("fill", 0.22)
+	var tw := marker.create_tween()
+	tw.tween_method(func(v: float): mm.set_shader_parameter("intensity", v), 0.0, 1.8, delay)
+	tw.tween_callback(marker.queue_free)
+	var star := projectile("fireball", color)
+	star.scale = Vector3.ONE * 2.2
+	star.visible = false
+	parent.add_child(star)
+	var from := pos + Vector3(-6.0, 18.0, -4.0)
+	star.global_transform = Transform3D(Basis.looking_at((pos - from).normalized(), Vector3.UP), from)
+	var t2 := star.create_tween()
+	t2.tween_interval(maxf(delay - 0.35, 0.0))
+	t2.tween_callback(func(): star.visible = true)
+	t2.tween_property(star, "global_position", pos, 0.35).set_ease(Tween.EASE_IN)
+	t2.tween_callback(func():
+		explosion(parent, pos, radius, color)
+		Sfx.play("explosion", pos, 4.0))
+	t2.tween_callback(star.queue_free)

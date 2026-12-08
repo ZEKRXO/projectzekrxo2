@@ -13,7 +13,8 @@ var trait_pick := ""
 var allow_cancel := true
 
 var _preview_root: Node3D
-var _model: Humanoid
+var _model: Avatar
+var _body_label: Label
 var _yaw := PI - 0.35
 var _dragging := false
 var _name_edit: LineEdit
@@ -100,7 +101,7 @@ func _build_preview() -> void:
 	_preview_root.add_child(cam)
 	cam.look_at(Vector3(-1.1, 0.95, 0))
 	cam.current = true
-	_model = Humanoid.new()
+	_model = Avatar.new()
 	_preview_root.add_child(_model)
 
 
@@ -188,6 +189,7 @@ func _build_panel() -> void:
 		_refresh_all())
 
 	_header(col, "Body", 18)
+	_body_cycle(col)
 	for k in [["height", "Height"], ["build", "Build"], ["head", "Head size"], ["eye_size", "Eye size"]]:
 		_slider(col, k[0], k[1])
 	_cycle(col, "eye_shape", "Eye shape", GameData.EYE_SHAPES)
@@ -339,6 +341,28 @@ func _slider(parent: Control, key: String, label: String) -> void:
 	_sliders[key] = s
 
 
+## Body type: a feminine or masculine base body (look.body is "f" or "m").
+func _body_cycle(parent: Control) -> void:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var l := Label.new()
+	l.text = "Body type"
+	l.custom_minimum_size = Vector2(110, 0)
+	l.add_theme_font_size_override("font_size", 16)
+	row.add_child(l)
+	var v := Label.new()
+	var flip := func():
+		look["body"] = "m" if str(look.get("body", "f")) == "f" else "f"
+		_refresh_all()
+	_small_button(row, "<", flip)
+	v.custom_minimum_size = Vector2(170, 0)
+	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_theme_font_size_override("font_size", 17)
+	row.add_child(v)
+	_small_button(row, ">", flip)
+	_body_label = v
+
+
 func _cycle(parent: Control, key: String, label: String, options: Array) -> void:
 	var row := HBoxContainer.new()
 	parent.add_child(row)
@@ -418,6 +442,8 @@ func _refresh_all() -> void:
 		var opts: Array = _cycle_labels[k][1]
 		lab.text = opts[int(look[k])]
 	_grad_check.set_pressed_no_signal(bool(look.hair_gradient))
+	if _body_label:
+		_body_label.text = GameData.BODY_NAMES[GameData.BODY_TYPES.find(str(look.get("body", "f")))]
 	for w in _weapon_buttons:
 		_weapon_buttons[w].set_pressed_no_signal(w == weapon)
 	_refresh_pickers()
