@@ -1,0 +1,220 @@
+extends Control
+## The Lens: our holographic main menu. A vertical column of round icon buttons
+## (gold when selected) with a frosted panel sliding out beside it. The game
+## keeps running while it is open, so opening it in the wilds is a risk.
+
+const ITEMS := ["Status", "Equipment", "Arts", "Fallen", "Settings", "Leave"]
+
+var hud: Node
+var selected := 0
+var _open_t := 0.0
+var _hover := -1
+var _settings_box: VBoxContainer
+var _leave_btn: Button
+var _sens: HSlider
+var _invert: CheckBox
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	theme = GameData.ui_theme()
+	visible = false
+	_settings_box = VBoxContainer.new()
+	_settings_box.add_theme_constant_override("separation", 10)
+	add_child(_settings_box)
+	var l := Label.new()
+	l.text = "Mouse sensitivity"
+	l.add_theme_color_override("font_color", GameData.UI_TEXT_DARK)
+	_settings_box.add_child(l)
+	_sens = HSlider.new()
+	_sens.min_value = 0.0008
+	_sens.max_value = 0.006
+	_sens.step = 0.0001
+	_sens.custom_minimum_size = Vector2(300, 24)
+	_sens.value = Profile.settings.mouse_sensitivity
+	_sens.value_changed.connect(func(v: float):
+		Profile.settings.mouse_sensitivity = v
+		Profile.save_profile())
+	_settings_box.add_child(_sens)
+	_invert = CheckBox.new()
+	_invert.text = "Invert camera Y"
+	_invert.add_theme_color_override("font_color", GameData.UI_TEXT_DARK)
+	_invert.button_pressed = Profile.settings.invert_y
+	_invert.toggled.connect(func(on: bool):
+		Profile.settings.invert_y = on
+		Profile.save_profile())
+	_settings_box.add_child(_invert)
+	_leave_btn = Button.new()
+	_leave_btn.text = "  Leave Shard  "
+	_leave_btn.custom_minimum_size = Vector2(220, 44)
+	_leave_btn.pressed.connect(func(): Net.leave())
+	add_child(_leave_btn)
+
+
+func toggle() -> void:
+	visible = not visible
+	_open_t = 0.0
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if visible else Input.MOUSE_MODE_CAPTURED
+
+
+func _process(delta: float) -> void:
+	if not visible:
+		return
+	_open_t = minf(_open_t + delta / 0.22, 1.0)
+	var pr := _panel_rect()
+	_settings_box.visible = ITEMS[selected] == "Settings"
+	_settings_box.position = pr.position + Vector2(28, 90)
+	_leave_btn.visible = ITEMS[selected] == "Leave"
+	_leave_btn.position = pr.position + Vector2(28, 150)
+	queue_redraw()
+
+
+func _column_center(i: int) -> Vector2:
+	var cx := size.x * 0.33
+	var total := ITEMS.size() * 70.0
+	return Vector2(cx, size.y * 0.5 - total * 0.5 + 35 + i * 70.0)
+
+
+func _panel_rect() -> Rect2:
+	var ease_t := 1.0 - pow(1.0 - _open_t, 3.0)
+	var x := size.x * 0.33 + 60 - 30 * (1.0 - ease_t)
+	return Rect2(x, size.y * 0.5 - 230, 420, 460)
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		_hover = _hit(event.position)
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var i := _hit(event.position)
+		if i >= 0:
+			selected = i
+			_open_t = 0.3
+
+
+func _hit(pos: Vector2) -> int:
+	for i in ITEMS.size():
+		if pos.distance_to(_column_center(i)) < 28:
+			return i
+	return -1
+
+
+func _draw() -> void:
+	var a := 1.0 - pow(1.0 - _open_t, 3.0)
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.07, 0.12, 0.25 * a))
+	for i in ITEMS.size():
+		var c := _column_center(i) + Vector2(-20 * (1.0 - a), 0)
+		var sel := i == selected
+		var fill := GameData.UI_GOLD if sel else (Color(1, 1, 1, 0.92) if i == _hover else GameData.UI_PANEL)
+		draw_circle(c, 26, Color(fill.r, fill.g, fill.b, fill.a * a))
+		draw_arc(c, 26, 0, TAU, 40, Color(0.55, 0.6, 0.68, a), 1.5, true)
+		_icon(i, c, Color(GameData.UI_TEXT_DARK.r, GameData.UI_TEXT_DARK.g, GameData.UI_TEXT_DARK.b, a))
+	# Arrow pointing from the selected button to the panel
+	var sc := _column_center(selected)
+	var pr := _panel_rect()
+	draw_colored_polygon(PackedVector2Array([Vector2(pr.position.x - 12, sc.y), Vector2(pr.position.x, sc.y - 9),
+		Vector2(pr.position.x, sc.y + 9)]), Color(1, 1, 1, 0.8 * a))
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.96, 0.97, 0.99, 0.82 * a)
+	sb.set_corner_radius_all(14)
+	sb.border_color = Color(0.62, 0.66, 0.72, a)
+	sb.set_border_width_all(1)
+	sb.shadow_color = Color(0, 0, 0, 0.15 * a)
+	sb.shadow_size = 12
+	draw_style_box(sb, pr)
+	# Scan-line shimmer on open
+	if _open_t < 1.0:
+		var sy := pr.position.y + pr.size.y * _open_t
+		draw_line(Vector2(pr.position.x + 8, sy), Vector2(pr.end.x - 8, sy), Color(GameData.UI_ACCENT.r, GameData.UI_ACCENT.g, GameData.UI_ACCENT.b, 0.8), 2.0)
+	var f: Font = GameData.font_bold
+	var fr: Font = GameData.font_regular
+	var x := pr.position.x + 28
+	var y := pr.position.y + 50
+	var dark := GameData.UI_TEXT_DARK
+	draw_string(f, Vector2(x, y), ITEMS[selected].to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 28, dark)
+	draw_line(Vector2(x, y + 12), Vector2(pr.end.x - 28, y + 12), GameData.UI_LINE, 1.0)
+	y += 52
+	var p: Player = hud.player() if hud else null
+	match ITEMS[selected]:
+		"Status":
+			if p:
+				var rows := [["Name", p.entity_name], ["Level", str(p.level)],
+					["HP", "%d / %d" % [ceili(p.hp), int(p.max_hp)]],
+					["EXP", "%d / %d" % [p.xp, GameData.xp_to_next(p.level)]],
+					["Brand", GameData.BRAND_NAMES[p.brand]], ["Weapon", "One-handed sword"],
+					["Trait", "Chosen in phase 2"], ["Sigil", "None"]]
+				for r in rows:
+					draw_string(fr, Vector2(x, y), r[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 19, dark.lightened(0.3))
+					draw_string(f, Vector2(x + 140, y), r[1], HORIZONTAL_ALIGNMENT_LEFT, 230, 20, dark)
+					y += 34
+		"Equipment":
+			_draw_equipment(pr, a)
+		"Arts":
+			for i in 4:
+				var art: Dictionary = GameData.ARTS[i]
+				draw_string(f, Vector2(x, y), "%d  %s" % [i + 1, art.name], HORIZONTAL_ALIGNMENT_LEFT, -1, 21, dark)
+				draw_string(fr, Vector2(x + 260, y), "%.1fs" % art.charge, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, GameData.UI_ACCENT.darkened(0.35))
+				draw_multiline_string(fr, Vector2(x + 22, y + 22), art.desc, HORIZONTAL_ALIGNMENT_LEFT, 340, 16, 2, dark.lightened(0.25))
+				y += 84
+			draw_string(fr, Vector2(x, y - 6), "Landing hits and parries also fill every Art.", HORIZONTAL_ALIGNMENT_LEFT, 360, 15, dark.lightened(0.3))
+		"Fallen":
+			draw_string(fr, Vector2(x, y), "Characters this account has lost:", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, dark.lightened(0.3))
+			y += 32
+			if Profile.fallen.is_empty():
+				draw_string(fr, Vector2(x, y), "None yet. Keep it that way.", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, dark)
+			for e in Profile.fallen.slice(0, 8):
+				draw_string(f, Vector2(x, y), "%s  ·  Lv %d" % [e.name, int(e.level)], HORIZONTAL_ALIGNMENT_LEFT, -1, 19, dark)
+				draw_string(fr, Vector2(x, y + 18), "%s  ·  %s" % [e.cause, e.date], HORIZONTAL_ALIGNMENT_LEFT, 360, 14, dark.lightened(0.3))
+				y += 42
+		"Settings":
+			pass
+		"Leave":
+			draw_string(fr, Vector2(x, y), "Your character is saved and safe while offline.", HORIZONTAL_ALIGNMENT_LEFT, 360, 17, dark)
+
+
+func _draw_equipment(pr: Rect2, a: float) -> void:
+	# Body silhouette with round gear slots around it.
+	var c := pr.get_center() + Vector2(0, 30)
+	var sil := Color(0.62, 0.66, 0.74, 0.55 * a)
+	draw_circle(c + Vector2(0, -110), 24, sil)
+	draw_colored_polygon(PackedVector2Array([c + Vector2(-40, -80), c + Vector2(40, -80), c + Vector2(30, 20), c + Vector2(-30, 20)]), sil)
+	draw_colored_polygon(PackedVector2Array([c + Vector2(-30, 20), c + Vector2(-6, 20), c + Vector2(-12, 120), c + Vector2(-30, 120)]), sil)
+	draw_colored_polygon(PackedVector2Array([c + Vector2(6, 20), c + Vector2(30, 20), c + Vector2(30, 120), c + Vector2(12, 120)]), sil)
+	var slots := [["Head", Vector2(-120, -110), ""], ["Chest", Vector2(120, -60), ""], ["Weapon", Vector2(-120, -20), "Iron Sword"],
+		["Off-hand", Vector2(120, 20), ""], ["Legs", Vector2(-120, 70), ""], ["Boots", Vector2(120, 110), ""]]
+	var f: Font = GameData.font_regular
+	for s in slots:
+		var pos: Vector2 = c + s[1]
+		var filled: bool = s[2] != ""
+		draw_circle(pos, 24, Color(1, 1, 1, 0.9 * a) if filled else Color(1, 1, 1, 0.45 * a))
+		draw_arc(pos, 24, 0, TAU, 32, GameData.UI_LINE if not filled else Color(0.55, 0.58, 0.62), 2.0, true)
+		draw_string(f, pos + Vector2(-50, 42), s[0], HORIZONTAL_ALIGNMENT_CENTER, 100, 14, GameData.UI_TEXT_DARK)
+		if filled:
+			draw_line(pos + Vector2(-10, 10), pos + Vector2(10, -10), GameData.UI_TEXT_DARK, 3.0)
+			draw_string(f, pos + Vector2(-60, 58), "%s · Common" % s[2], HORIZONTAL_ALIGNMENT_CENTER, 120, 13, GameData.UI_TEXT_DARK.lightened(0.3))
+
+
+func _icon(i: int, c: Vector2, col: Color) -> void:
+	match i:
+		0:   # Status: person
+			draw_circle(c + Vector2(0, -6), 6, col)
+			draw_arc(c + Vector2(0, 12), 11, PI, TAU, 16, col, 3.0, true)
+		1:   # Equipment: chestplate outline
+			draw_polyline(PackedVector2Array([c + Vector2(-10, -10), c + Vector2(-4, -12), c + Vector2(0, -7), c + Vector2(4, -12),
+				c + Vector2(10, -10), c + Vector2(8, 10), c + Vector2(-8, 10), c + Vector2(-10, -10)]), col, 2.5)
+		2:   # Arts: sword
+			draw_line(c + Vector2(-9, 9), c + Vector2(10, -10), col, 3.0)
+			draw_line(c + Vector2(-9, 0), c + Vector2(0, 9), col, 3.0)
+		3:   # Fallen: memorial stone
+			draw_arc(c + Vector2(0, -2), 8, PI, TAU, 12, col, 2.5, true)
+			draw_polyline(PackedVector2Array([c + Vector2(-8, -2), c + Vector2(-8, 11), c + Vector2(8, 11), c + Vector2(8, -2)]), col, 2.5)
+		4:   # Settings: gear
+			draw_arc(c, 8, 0, TAU, 16, col, 3.0, true)
+			for k in 6:
+				var d := Vector2(cos(k * TAU / 6), sin(k * TAU / 6))
+				draw_line(c + d * 9, c + d * 13, col, 3.0)
+		5:   # Leave: door arrow
+			draw_polyline(PackedVector2Array([c + Vector2(2, -11), c + Vector2(-9, -11), c + Vector2(-9, 11), c + Vector2(2, 11)]), col, 2.5)
+			draw_line(c + Vector2(-2, 0), c + Vector2(12, 0), col, 2.5)
+			draw_line(c + Vector2(12, 0), c + Vector2(7, -5), col, 2.5)
+			draw_line(c + Vector2(12, 0), c + Vector2(7, 5), col, 2.5)

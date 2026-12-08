@@ -1,0 +1,56 @@
+extends SceneTree
+## Joins a local dedicated Shard and checks replication and a networked hit:
+##   godot --headless --path . -- --server --port 24691   (in another terminal)
+##   godot --headless --path . --script res://tools/net_test_client.gd
+
+var _started := false
+var _t0 := 0
+var _phase := 0
+var _husk_name := ""
+var _hp0 := 0.0
+
+
+func _process(_delta: float) -> bool:
+	if not _started:
+		_started = true
+		var profile := root.get_node("Profile")
+		profile.path = "user://profile_net_test.json"
+		profile.character = {}
+		profile.create_character("NetTester")
+		root.get_node("Net").join("127.0.0.1", 24691)
+		_t0 = Time.get_ticks_msec()
+	var w := current_scene
+	var elapsed := Time.get_ticks_msec() - _t0
+	if _phase == 0 and elapsed > 3000:
+		if w == null or not w.has_method("players"):
+			return _done(false, "world not loaded")
+		var ps: Array = w.players()
+		var mine := ps.filter(func(p): return p.is_local())
+		print("[net] players=%d local=%d mobs=%d" % [ps.size(), mine.size(), w.mobs().size()])
+		if mine.size() != 1 or w.mobs().size() < 9:
+			return _done(false, "replication")
+		var me = mine[0]
+		var husk = w.mobs().filter(func(m): return m.kind == "husk")[0]
+		_husk_name = husk.name
+		_hp0 = husk.hp
+		# Teleport next to a husk, face it and send a heavy hit to the server.
+		me.global_position = husk.global_position + Vector3(0, 0, 1.6)
+		me.net_pos = me.global_position
+		me.facing = 0.0
+		_phase = 1
+	elif _phase == 1 and elapsed > 3400:
+		var me = w.players().filter(func(p): return p.is_local())[0]
+		me._send_hit("heavy", 0)
+		_phase = 2
+	elif _phase == 2 and elapsed > 4600:
+		var husk = w.entities.get_node_or_null(NodePath(_husk_name))
+		var hp: float = husk.hp if husk else -1.0
+		print("[net] husk hp %d -> %d (server-applied, replicated)" % [_hp0, hp])
+		return _done(husk != null and hp < _hp0, "networked hit")
+	return false
+
+
+func _done(ok: bool, what: String) -> bool:
+	print("[net] %s: %s" % [what, "PASS" if ok else "FAIL"])
+	quit(0 if ok else 1)
+	return false

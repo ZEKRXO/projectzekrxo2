@@ -1,0 +1,365 @@
+extends Node3D
+## The Shard's world for phase 1: Hearthstead's plaza (safe zone), the wilds
+## to the north with Ashen Husks, and the Hollow Warden's arena at the end of
+## the path. Also the server's combat resolver.
+
+const HUD_SCRIPT := preload("res://scripts/ui/hud.gd")
+const ARENA_CENTER := Vector3(0, 0, -120)
+
+var entities: Node3D
+var spawner: MultiplayerSpawner
+var hud: CanvasLayer
+var local_player: Player = null
+var intro_cam: Camera3D
+var _mob_serial := 0
+var _player_serial := {}
+
+
+func _ready() -> void:
+	name = "World"
+	WorldBuilder.build(self)
+	entities = Node3D.new()
+	entities.name = "Entities"
+	add_child(entities)
+	spawner = MultiplayerSpawner.new()
+	spawner.name = "Spawner"
+	add_child(spawner)
+	spawner.spawn_path = spawner.get_path_to(entities)
+	spawner.spawn_function = _spawn_entity
+
+	intro_cam = Camera3D.new()
+	intro_cam.position = Vector3(18, 9, 24)
+	intro_cam.far = 2500
+	add_child(intro_cam)
+	intro_cam.look_at(Vector3(0, 2, -20))
+	intro_cam.current = true
+
+	if not Net.dedicated and DisplayServer.get_name() != "headless":
+		hud = HUD_SCRIPT.new()
+		hud.world = self
+		add_child(hud)
+
+	if multiplayer.is_server():
+		multiplayer.peer_disconnected.connect(_on_peer_left)
+		_spawn_all_mobs()
+		if not Net.dedicated:
+			_request_spawn_local()
+	else:
+		srv_client_ready.rpc_id(1)
+		_request_spawn_local()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_client_ready() -> void:
+	if multiplayer.is_server():
+		Net.ready_peers[multiplayer.get_remote_sender_id()] = true
+
+
+func _request_spawn_local() -> void:
+	if not Profile.has_character():
+		return   # the HUD shows character creation; it calls request_new_life()
+	var c := Profile.character
+	if multiplayer.is_server():
+		srv_spawn_player(c.name, c.level, c.xp)
+	else:
+		srv_spawn_player.rpc_id(1, c.name, c.level, c.xp)
+
+
+## Called by the HUD after the player creates a new character.
+func request_new_life() -> void:
+	_request_spawn_local()
+
+
+func _process(_delta: float) -> void:
+	if local_player == null or not is_instance_valid(local_player):
+		local_player = null
+		for p in players():
+			if p.is_local() and not p.dead:
+				local_player = p
+				break
+		if local_player == null and intro_cam:
+			intro_cam.current = true
+
+
+# ---------------------------------------------------------------- spawning
+
+func _spawn_entity(data: Dictionary) -> Node:
+	if data.t == "player":
+		var p := Player.new()
+		p.setup(data)
+		return p
+	var m := Mob.new()
+	m.setup(data)
+	return m
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_spawn_player(char_name: String, lvl: int, xp: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if id == 0:
+		id = 1
+	# One living character per connection.
+	for p in players():
+		if p.peer_id == id and not p.dead:
+			return
+	char_name = char_name.strip_edges().substr(0, 16)
+	if char_name.is_empty():
+		char_name = "Wanderer"
+	lvl = clampi(lvl, 1, 100)
+	_player_serial[id] = int(_player_serial.get(id, 0)) + 1
+	var ang := randf() * TAU
+	var pos := Vector3(cos(ang), 0, sin(ang)) * randf_range(4.0, 7.0) + Vector3(0, 0.2, 0)
+	spawner.spawn({"t": "player", "id": id, "serial": _player_serial[id], "name": char_name,
+		"level": lvl, "xp": max(xp, 0), "pos": pos, "facing": 0.0})
+	print("[Shard] %s (Lv %d) entered as peer %d" % [char_name, lvl, id])
+
+
+func _on_peer_left(id: int) -> void:
+	Net.ready_peers.erase(id)
+	for p in players():
+		if p.peer_id == id:
+			p.queue_free()
+
+
+func _spawn_all_mobs() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var camps := [Vector3(-14, 0, -38), Vector3(16, 0, -52), Vector3(-10, 0, -72), Vector3(12, 0, -88),
+		Vector3(-42, 0, -30), Vector3(44, 0, -40), Vector3(-36, 0, -82), Vector3(38, 0, -78)]
+	for c in camps:
+		var n := 1 if c.z > -45 else 2
+		for i in n:
+			var off := Vector3(rng.randf_range(-3, 3), 0, rng.randf_range(-3, 3))
+			_spawn_mob("husk", c + off + Vector3(0, 0.3, 0))
+	_spawn_mob("warden", ARENA_CENTER + Vector3(0, 0.3, -6))
+
+
+func _spawn_mob(kind: String, pos: Vector3) -> void:
+	_mob_serial += 1
+	spawner.spawn({"t": "mob", "kind": kind, "node_name": "M%d" % _mob_serial, "pos": pos,
+		"facing": randf() * TAU if kind == "husk" else 0.0})
+
+
+func players() -> Array[Player]:
+	var out: Array[Player] = []
+	if entities == null:
+		return out
+	for c in entities.get_children():
+		if c is Player and not c.is_queued_for_deletion():
+			out.append(c)
+	return out
+
+
+func mobs() -> Array[Mob]:
+	var out: Array[Mob] = []
+	for c in entities.get_children():
+		if c is Mob and not c.is_queued_for_deletion():
+			out.append(c)
+	return out
+
+
+func lock_candidates(me: Player) -> Array:
+	var out: Array = []
+	for c in entities.get_children():
+		if c != me and c is Entity and not c.dead:
+			out.append(c)
+	return out
+
+
+# ---------------------------------------------------------------- combat (server)
+
+func resolve_attack(attacker: Entity, atk: Dictionary) -> void:
+	var origin := attacker.global_position
+	var fwd := attacker.forward()
+	var reach := float(atk.range)
+	if attacker is Mob:
+		reach *= 0.75 + 0.25 * attacker.scale_factor()
+	for c in entities.get_children():
+		var t := c as Entity
+		if t == null or t == attacker or t.dead or t.is_queued_for_deletion():
+			continue
+		if attacker is Mob and t is Mob:
+			continue
+		if not Entity.in_reach(origin, fwd, t.global_position, reach, float(atk.arc), t.hit_radius()):
+			continue
+		_apply_hit(attacker, t, atk)
+
+
+func _pvp_allowed(a: Player, t: Player) -> bool:
+	var now := Time.get_ticks_msec() / 1000.0
+	var t_protected := t.in_safe and t.combat_until < now and t.brand != GameData.Brand.BRANDED
+	var a_protected := a.in_safe and a.combat_until < now
+	return not t_protected and not a_protected
+
+
+func _apply_hit(attacker: Entity, t: Entity, atk: Dictionary) -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	var dmg := float(atk.damage)
+	if attacker is Player:
+		dmg *= 1.0 + GameData.PLAYER_DAMAGE_PER_LEVEL * float(attacker.level - 1)
+	var cut_world: Vector3 = Basis(Vector3.UP, attacker.facing) * (atk.cut as Vector3)
+	var hit_point := t.chest_point() + (attacker.global_position - t.global_position).normalized() * 0.25 * t.scale_factor()
+	var thrust: bool = atk.get("thrust", false)
+
+	if t is Player:
+		var tp := t as Player
+		if tp.iframes:
+			return
+		if attacker is Player:
+			if not _pvp_allowed(attacker, tp):
+				return
+		elif tp.in_safe:
+			return
+		var to_att := attacker.global_position - tp.global_position
+		to_att.y = 0
+		var front := tp.forward().dot(to_att.normalized()) > 0.15
+		if tp.guard == GameData.Guard.PARRY and front and not atk.multi:
+			_all(&"fx_ring", tp.chest_point() + tp.forward() * 0.4, "parry")
+			tp.send_feedback("parry_ok", GameData.ART_CHARGE_PER_PARRY)
+			attacker.opened_until = now + GameData.COUNTER_WINDOW
+			if attacker is Mob:
+				attacker.on_parried()
+			elif attacker is Player:
+				attacker.send_feedback("got_parried")
+			return
+		if tp.guard != GameData.Guard.NONE and front and tp.stamina > 1.0:
+			var full := dmg
+			dmg *= 1.0 - GameData.BLOCK_REDUCTION
+			_all(&"fx_ring", tp.chest_point() + tp.forward() * 0.45, "block")
+			tp.send_feedback("blocked", full * GameData.BLOCK_STAMINA_PER_DAMAGE)
+			_damage(attacker, tp, dmg)
+			return
+
+	var crit := attacker is Player and randf() < GameData.CRIT_CHANCE
+	if now < t.opened_until:
+		dmg *= GameData.COUNTER_BONUS
+		crit = true
+	elif crit:
+		dmg *= GameData.CRIT_MULT
+	var strength := clampf(dmg / 45.0, 0.0, 1.0)
+	_all(&"fx_hit", String(t.name), hit_point, cut_world, strength, crit, thrust)
+
+	if attacker is Player:
+		attacker.send_feedback("landed", GameData.ART_CHARGE_PER_HIT)
+	if t is Mob:
+		var m := t as Mob
+		m.take_poise(float(atk.poise))
+		if attacker is Player:
+			m.contributors[attacker.peer_id] = float(m.contributors.get(attacker.peer_id, 0.0)) + dmg
+			m.add_aggro(attacker)
+	elif t is Player:
+		var stagger := attacker is Mob or float(atk.get("poise", 0.0)) >= 20.0
+		t.send_feedback("hurt", dmg, "stagger" if stagger else "")
+	_damage(attacker, t, dmg)
+
+
+func _damage(attacker: Entity, t: Entity, dmg: float) -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	if attacker is Player and t is Player:
+		var a := attacker as Player
+		var tp := t as Player
+		a.combat_until = now + GameData.COMBAT_TIME
+		tp.combat_until = now + GameData.COMBAT_TIME
+		# First strike on a Clear player makes you an Aggressor. Self-defence never does.
+		if tp.brand == GameData.Brand.CLEAR and a.brand != GameData.Brand.BRANDED:
+			a.brand = GameData.Brand.AGGRESSOR
+			a.aggressor_until = now + GameData.AGGRESSOR_TIME
+		elif a.brand == GameData.Brand.AGGRESSOR:
+			a.aggressor_until = now + GameData.AGGRESSOR_TIME
+	t.last_attacker_name = attacker.entity_name
+	t.hp = maxf(t.hp - dmg, 0.0)
+	if t.hp <= 0.0:
+		_kill(t, attacker)
+
+
+func _kill(t: Entity, killer: Entity) -> void:
+	t.dead = true
+	t.hp = 0.0
+	if t is Player:
+		var tp := t as Player
+		if killer is Player and tp.brand == GameData.Brand.CLEAR:
+			killer.brand = GameData.Brand.BRANDED   # killing a Clear player brands you
+		var cause := killer.entity_name
+		if killer is Mob:
+			cause = "Slain by %s" % killer.entity_name
+		else:
+			cause = "Slain by %s (player)" % killer.entity_name
+		tp.send_feedback("died", 0.0, cause)
+		_all(&"fx_banner", "%s has fallen" % tp.entity_name, 1)
+		print("[Shard] %s died: %s" % [tp.entity_name, cause])
+		get_tree().create_timer(3.5).timeout.connect(func():
+			if is_instance_valid(tp):
+				tp.queue_free())
+	elif t is Mob:
+		var m := t as Mob
+		var xp: int = m.def.xp
+		for pid in m.contributors:
+			for p in players():
+				if p.peer_id == pid and not p.dead:
+					_give_xp(p, xp)
+		if m.is_boss:
+			_all(&"fx_banner", "%s defeated" % m.entity_name, 2)
+		var kind := m.kind
+		var home := m.spawn_pos
+		var respawn: float = m.def.respawn
+		get_tree().create_timer(2.5).timeout.connect(func():
+			if is_instance_valid(m):
+				m.queue_free())
+		get_tree().create_timer(respawn).timeout.connect(func(): _spawn_mob(kind, home))
+
+
+func _give_xp(p: Player, amount: int) -> void:
+	p.xp += amount
+	var leveled := false
+	while p.xp >= GameData.xp_to_next(p.level):
+		p.xp -= GameData.xp_to_next(p.level)
+		p.level += 1
+		leveled = true
+	if leveled:
+		p.max_hp = GameData.max_hp_for_level(p.level)
+		p.hp = p.max_hp
+		_all(&"fx_ring", p.global_position + Vector3(0, 1.0, 0), "level")
+	p.send_feedback("xp", float(amount), "level" if leveled else "")
+
+
+# ---------------------------------------------------------------- effects (all peers)
+
+## Send an effect to every loaded peer (and run it here unless dedicated).
+func _all(method: StringName, a: Variant = null, b: Variant = null, c: Variant = null, d: Variant = null,
+		e: Variant = null, f: Variant = null) -> void:
+	var args: Array = [a, b, c, d, e, f]
+	var argc: int = get_method_argument_count(method)
+	args.resize(argc)
+	for pid in Net.ready_peers:
+		callv("rpc_id", [pid, method] + args)
+	if not Net.dedicated:
+		callv(method, args)
+
+@rpc("authority", "call_remote", "unreliable")
+func fx_hit(target_name: String, point: Vector3, cut: Vector3, strength: float, crit: bool, thrust: bool) -> void:
+	if Net.dedicated:
+		return
+	var t := entities.get_node_or_null(NodePath(target_name)) as Node3D
+	if t == null:
+		return
+	Fx.slash_trail(t, point, cut, strength, crit, thrust)
+	Fx.sparks(entities, point, Color(1.0, 0.45, 0.25), 10, 3.5, 0.3)
+	if hud:
+		hud.on_hit_event(t, point)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func fx_ring(pos: Vector3, kind: String) -> void:
+	if Net.dedicated:
+		return
+	Fx.ring(entities, pos, kind)
+	if kind == "block":
+		Fx.sparks(entities, pos, Color(0.8, 0.82, 0.86), 12, 3.0, 0.3)
+
+
+@rpc("authority", "call_remote", "reliable")
+func fx_banner(text: String, style: int) -> void:
+	if hud:
+		hud.banner(text, style)
