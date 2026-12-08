@@ -533,26 +533,28 @@ func _box(bg: Color, border: Color, bw: int) -> StyleBoxFlat:
 
 const HAIR_STYLES := ["Short Spikes", "Long Straight", "High Ponytail", "Bob", "Twin Tails", "Swept Back"]
 const EYE_SHAPES := ["Round", "Sharp", "Soft"]
-const OUTFITS := ["Long Coat", "Tunic", "Light Armour"]
+const OUTFITS := ["Long Coat", "Tunic", "Light Armour", "Mage Robe"]
+const BODY_TYPES := ["f", "m"]
+const BODY_NAMES := ["Feminine", "Masculine"]
 const SKIN_TONES := ["#ffe3d0", "#f7d2b8", "#e8b896", "#c99372", "#9c6b4e", "#6e4a36"]
 const HAIR_SWATCHES := ["#2b2733", "#f0d28a", "#d9dfee", "#8e5bb8", "#c8473f", "#5a3a2a", "#3f6fb3", "#7ad0c2", "#f3a6c8", "#101012"]
 const EYE_SWATCHES := ["#3f8ad9", "#c25a2e", "#5fbf72", "#9a66e6", "#d9a93a", "#d94a5b", "#5ad6e0", "#6b6b78"]
 const CLOTH_SWATCHES := ["#283352", "#9e2833", "#38603f", "#e6e6ef", "#2a2a30", "#6a4a8c", "#c48a3a", "#3a7fa0"]
 
 const LOOK_PRESETS := [
-	{"name": "Swordsman", "height": 0.55, "build": 0.5, "head": 0.5, "eye_size": 0.5, "eye_shape": 1, "hair_style": 0,
+	{"name": "Swordsman", "body": "m", "height": 0.55, "build": 0.5, "head": 0.5, "eye_size": 0.5, "eye_shape": 1, "hair_style": 0,
 		"hair_color": "#2b2733", "hair_color2": "#3f6fb3", "hair_gradient": false, "skin": "#ffe3d0",
 		"eye_l": "#3f8ad9", "eye_r": "#3f8ad9", "outfit": 0, "outfit_color": "#283352", "trim_color": "#e6e6ef"},
-	{"name": "Duelist", "height": 0.45, "build": 0.35, "head": 0.55, "eye_size": 0.7, "eye_shape": 0, "hair_style": 2,
+	{"name": "Duelist", "body": "f", "height": 0.45, "build": 0.35, "head": 0.55, "eye_size": 0.7, "eye_shape": 0, "hair_style": 2,
 		"hair_color": "#f0d28a", "hair_color2": "#f3a6c8", "hair_gradient": true, "skin": "#f7d2b8",
 		"eye_l": "#c25a2e", "eye_r": "#c25a2e", "outfit": 1, "outfit_color": "#9e2833", "trim_color": "#e6e6ef"},
-	{"name": "Ranger", "height": 0.6, "build": 0.55, "head": 0.45, "eye_size": 0.45, "eye_shape": 2, "hair_style": 5,
+	{"name": "Ranger", "body": "m", "height": 0.6, "build": 0.55, "head": 0.45, "eye_size": 0.45, "eye_shape": 2, "hair_style": 5,
 		"hair_color": "#d9dfee", "hair_color2": "#7ad0c2", "hair_gradient": true, "skin": "#e8b896",
 		"eye_l": "#5fbf72", "eye_r": "#5fbf72", "outfit": 2, "outfit_color": "#38603f", "trim_color": "#c48a3a"},
-	{"name": "Mystic", "height": 0.4, "build": 0.4, "head": 0.6, "eye_size": 0.8, "eye_shape": 0, "hair_style": 4,
+	{"name": "Mystic", "body": "f", "height": 0.4, "build": 0.4, "head": 0.6, "eye_size": 0.8, "eye_shape": 0, "hair_style": 4,
 		"hair_color": "#8e5bb8", "hair_color2": "#f3a6c8", "hair_gradient": true, "skin": "#ffe3d0",
 		"eye_l": "#9a66e6", "eye_r": "#5ad6e0", "outfit": 0, "outfit_color": "#e6e6ef", "trim_color": "#6a4a8c"},
-	{"name": "Vanguard", "height": 0.75, "build": 0.85, "head": 0.4, "eye_size": 0.35, "eye_shape": 1, "hair_style": 3,
+	{"name": "Vanguard", "body": "f", "height": 0.75, "build": 0.85, "head": 0.4, "eye_size": 0.35, "eye_shape": 1, "hair_style": 3,
 		"hair_color": "#c8473f", "hair_color2": "#101012", "hair_gradient": false, "skin": "#c99372",
 		"eye_l": "#d9a93a", "eye_r": "#d9a93a", "outfit": 2, "outfit_color": "#2a2a30", "trim_color": "#c48a3a"},
 ]
@@ -568,7 +570,7 @@ func random_look(rng: RandomNumberGenerator = null) -> Dictionary:
 		rng.randomize()
 	var hair: String = HAIR_SWATCHES[rng.randi() % HAIR_SWATCHES.size()]
 	var eye: String = EYE_SWATCHES[rng.randi() % EYE_SWATCHES.size()]
-	return {"height": rng.randf(), "build": rng.randf(), "head": rng.randf(), "eye_size": rng.randf(),
+	return {"body": "m" if rng.randf() < 0.5 else "f", "height": rng.randf(), "build": rng.randf(), "head": rng.randf(), "eye_size": rng.randf(),
 		"eye_shape": rng.randi() % EYE_SHAPES.size(), "hair_style": rng.randi() % HAIR_STYLES.size(),
 		"hair_color": hair, "hair_color2": HAIR_SWATCHES[rng.randi() % HAIR_SWATCHES.size()],
 		"hair_gradient": rng.randf() < 0.35, "skin": SKIN_TONES[rng.randi() % SKIN_TONES.size()],
@@ -586,6 +588,7 @@ func sanitize_look(look: Dictionary) -> Dictionary:
 			out[k] = look[k]
 	for k in ["height", "build", "head", "eye_size"]:
 		out[k] = clampf(float(out[k]), 0.0, 1.0)
+	out.body = "m" if str(out.body) == "m" else "f"
 	out.eye_shape = clampi(int(out.eye_shape), 0, EYE_SHAPES.size() - 1)
 	out.hair_style = clampi(int(out.hair_style), 0, HAIR_STYLES.size() - 1)
 	out.outfit = clampi(int(out.outfit), 0, OUTFITS.size() - 1)

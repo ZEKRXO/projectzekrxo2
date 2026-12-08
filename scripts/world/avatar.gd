@@ -1,0 +1,827 @@
+class_name Avatar
+extends Node3D
+## A humanoid body for players and town folk: one of the skinned avatar bodies
+## (assets/models/avatar_*.glb, built by tools/blender/avatar.py), dressed and
+## coloured from a look dictionary and animated by an AnimationTree that
+## layers locomotion, an upper-body pose (guard, aim, cast) and one-shot
+## actions that crossfade into each other.
+##
+## Actions are time-warped: a move says when (in game time) each of the clip's
+## key frames should play, so a swing's impact lands exactly on its hit time
+## and a slow wind-up or a long follow-through is a matter of tuning numbers.
+##
+## The body faces +Z in its file; the inner pivot turns it to face -Z like
+## every other model in the game.
+
+const BODIES := {"f": "res://assets/models/avatar_f.glb", "m": "res://assets/models/avatar_m.glb"}
+const LIBS := {"f": "res://assets/anim/humanoid_f.res", "m": "res://assets/anim/humanoid_m.res"}
+const LIB := "h"
+
+## Region bits on the body (see tools/blender/avatar.py).
+enum { R_NECK, R_CHEST, R_BELLY, R_HIPS, R_UPPERARM, R_FOREARM_A, R_FOREARM_B, R_HANDS, R_THIGH_A, R_THIGH_B,
+	R_CALF_A, R_CALF_B, R_FEET }
+
+## Outfits: which pieces show, the colour role of each, and the skin they hide.
+const OUTFIT_DEFS := [
+	{"name": "Long Coat", "pieces": {"coat": "outfit", "coat_tails": "outfit", "collar": "trim", "belt": "leather",
+		"pants": "pants", "boots": "boots", "gloves": "leather", "cuff_l": "trim", "cuff_r": "trim"},
+		"hide": [R_CHEST, R_BELLY, R_UPPERARM, R_FOREARM_A, R_FOREARM_B, R_HANDS, R_HIPS, R_THIGH_A, R_THIGH_B,
+			R_CALF_A, R_CALF_B, R_FEET]},
+	{"name": "Tunic", "pieces": {"tunic": "outfit", "tunic_skirt": "outfit", "sash": "trim", "pants": "pants",
+		"boots": "boots", "bracers": "leather"},
+		"hide": [R_CHEST, R_BELLY, R_HIPS, R_THIGH_A, R_THIGH_B, R_CALF_A, R_CALF_B, R_FEET]},
+	{"name": "Light Armour", "pieces": {"shirt": "outfit", "breastplate": "metal", "pauldron_l": "metal",
+		"pauldron_r": "metal", "tunic_skirt": "outfit", "greaves": "metal", "belt": "leather", "pants": "pants",
+		"boots": "boots", "gloves": "leather"},
+		"hide": [R_CHEST, R_BELLY, R_UPPERARM, R_FOREARM_A, R_FOREARM_B, R_HANDS, R_HIPS, R_THIGH_A, R_THIGH_B,
+			R_CALF_A, R_CALF_B, R_FEET]},
+	{"name": "Mage Robe", "pieces": {"robe": "outfit", "robe_skirt": "outfit", "sash": "trim", "collar": "trim",
+		"cuff_l": "trim", "cuff_r": "trim", "boots": "boots"},
+		"hide": [R_CHEST, R_BELLY, R_UPPERARM, R_FOREARM_A, R_FOREARM_B, R_HIPS, R_THIGH_A, R_THIGH_B,
+			R_CALF_A, R_CALF_B, R_FEET]},
+]
+
+## Bones the upper-body layer owns.
+const UPPER := ["spine_01", "spine_02", "spine_03", "neck_01", "Head", "clavicle_l", "clavicle_r",
+	"upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r"]
+const FINGER_ROOTS := ["thumb", "index", "middle", "ring", "pinky"]
+
+## Natural speed (m/s) of each gait clip, to scale playback to the ground speed.
+const WALK_NATURAL := 1.45
+const JOG_NATURAL := 3.9
+const SPRINT_NATURAL := 6.2
+
+## Idle clip per weapon stance.
+const STANCE_IDLE := {"unarmed": "Idle_Loop", "1h": "Sword_Idle", "2h": "Sword_Idle", "bow": "Idle_Loop",
+	"staff": "Sword_Idle"}
+
+## Weapons are modelled along +Y with the grip at the origin; the grip frame
+## in each hand comes from the animation library (see build_anim_library.gd).
+const BLADE_LEN := {"sword": 0.95, "dagger": 0.38, "greatsword": 1.35}
+
+var look: Dictionary = {}
+var body_type := "f"
+var weapon_kind := ""
+var dual := false
+var stance := "unarmed"
+
+var skeleton: Skeleton3D
+var tree: AnimationTree
+var parts := {}                    # mesh name -> MeshInstance3D
+var _mats: Array[ShaderMaterial] = []
+var _face: ShaderMaterial
+var _body_mat: ShaderMaterial
+var _hand_r: BoneAttachment3D
+var _hand_l: BoneAttachment3D
+var _weapon_r: Node3D
+var _weapon_l: Node3D
+var _grip_r := Transform3D.IDENTITY
+var _grip_l := Transform3D.IDENTITY
+var blade_mat: ShaderMaterial
+var _bow_string: Array[MeshInstance3D] = []
+var _arrow: Node3D
+var _staff_tip: Node3D
+
+# ---- state the owner sets every frame
+var move_local := Vector2.ZERO      # ground velocity in the body's frame: x right, y forward (m/s)
+var airborne := false
+var vertical_speed := 0.0
+var guard := false
+var aim := 0.0                      # 0..1: bow drawn / staff raised (upper-body pose weight)
+var aim_pitch := 0.0                # radians, + looks up
+var time_scale := 1.0               # hit-stop
+var expression := ""                # "", "fight", "hurt", "happy"
+
+# ---- action playback
+var _slot := 0                      # active action slot (0 = a, 1 = b)
+var _act: Dictionary = {}
+var _act_t := 0.0
+var _prev: Dictionary = {}
+var _prev_t := 0.0
+var _w := 0.0                       # action weight now
+var _w_target := 0.0
+var _fade := 0.12
+var _upper_only := false
+var _act_mix: AnimationNodeBlend2
+var _pose_w := 0.0
+var _gait := "idle"
+var _air := false
+var _stance_now := ""
+
+# ---- face and fx
+var _blink_t := 2.0
+var _blink := 0.0
+var _flash := 0.0
+var _glow := 0.0
+var _glow_color := Color(0.42, 0.88, 0.82)
+var _fade_t := -1.0
+var _fade_len := 1.4
+var _rng := RandomNumberGenerator.new()
+
+
+func build(look_in: Dictionary, weapon := "", dual_wield := false) -> void:
+	look = GameData.sanitize_look(look_in)
+	body_type = "m" if str(look.get("body", "f")) == "m" else "f"
+	_rng.randomize()
+	var pivot := Node3D.new()
+	pivot.name = "Pivot"
+	pivot.rotation.y = PI
+	add_child(pivot)
+	var scene: Node3D = (load(BODIES[body_type]) as PackedScene).instantiate()
+	scene.name = "Body"
+	pivot.add_child(scene)
+	skeleton = scene.find_child("Skeleton3D", true, false)
+	for c in skeleton.get_children():
+		if c is MeshInstance3D:
+			parts[String(c.name)] = c
+			c.visible = false
+	var hs := lerpf(0.93, 1.06, float(look.get("height", 0.5)))
+	pivot.scale = Vector3.ONE * hs
+	_build_tree(scene)
+	_build_materials()
+	_attach_hands()
+	set_weapon(weapon, dual_wield)
+	_apply_shape()
+
+
+# ---------------------------------------------------------------- materials
+
+func _c(key: String, fallback := Color.WHITE) -> Color:
+	var v := str(look.get(key, ""))
+	return Color.html(v) if Color.html_is_valid(v) else fallback
+
+
+func _mat(color: Color, outline := 0.0055, shade := Color(0.62, 0.64, 0.86)) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/char.gdshader")
+	m.set_shader_parameter("albedo", color)
+	m.set_shader_parameter("shade_tint", shade.lerp(color, 0.28))
+	if outline > 0.0:
+		var o := ShaderMaterial.new()
+		o.shader = load("res://shaders/outline.gdshader")
+		o.set_shader_parameter("thickness", outline)
+		o.set_shader_parameter("outline_color", color.darkened(0.78))
+		m.next_pass = o
+	_mats.append(m)
+	return m
+
+
+func _role_color(role: String) -> Color:
+	match role:
+		"outfit":
+			return _c("outfit_color", Color(0.16, 0.2, 0.32))
+		"trim":
+			return _c("trim_color", Color(0.92, 0.94, 0.97))
+		"pants":
+			return _c("pants", _c("outfit_color").darkened(0.55).lerp(Color(0.14, 0.13, 0.16), 0.5))
+		"boots":
+			return _c("boots", Color(0.3, 0.21, 0.15))
+		"leather":
+			return _c("accent", Color(0.36, 0.25, 0.18)).lerp(Color(0.33, 0.23, 0.17), 0.7)
+		"metal":
+			return Color(0.8, 0.83, 0.88).lerp(_c("trim_color"), 0.12)
+	return Color.WHITE
+
+
+func _build_materials() -> void:
+	var skin := _c("skin", Color(1.0, 0.88, 0.8))
+	var outfit: Dictionary = OUTFIT_DEFS[clampi(int(look.get("outfit", 0)), 0, OUTFIT_DEFS.size() - 1)]
+	# Skin
+	_body_mat = _mat(skin, 0.005, Color(0.86, 0.6, 0.62))
+	_body_mat.set_shader_parameter("shadow_lift", 0.12)
+	_body_mat.set_shader_parameter("use_regions", 1.0)
+	var mask := 0
+	for r in outfit.hide:
+		mask |= 1 << int(r)
+	_body_mat.set_shader_parameter("hide_mask", mask)
+	var ol: ShaderMaterial = _body_mat.next_pass
+	ol.set_shader_parameter("use_regions", 1.0)
+	ol.set_shader_parameter("hide_mask", mask)
+	_show("body", _body_mat)
+	# Face
+	_face = ShaderMaterial.new()
+	_face.shader = load("res://shaders/face.gdshader")
+	_face.set_shader_parameter("skin", skin)
+	_face.set_shader_parameter("shade_tint", Color(0.95, 0.7, 0.72).lerp(skin, 0.4))
+	_face.set_shader_parameter("shadow_lift", 0.42)
+	_face.set_shader_parameter("masculine", 1.0 if body_type == "m" else 0.0)
+	_face.set_shader_parameter("eye_l", _c("eye_l"))
+	_face.set_shader_parameter("eye_r", _c("eye_r"))
+	var hair := _c("hair_color", Color(0.18, 0.16, 0.22))
+	var lash := hair.darkened(0.6).lerp(Color(0.08, 0.06, 0.08), 0.6)
+	_face.set_shader_parameter("lash", lash)
+	_face.set_shader_parameter("brow", hair.darkened(0.25).lerp(lash, 0.3))
+	_face.set_shader_parameter("lips", skin.darkened(0.35).lerp(Color(0.75, 0.3, 0.32), 0.4))
+	_face.set_shader_parameter("eye_size", lerpf(0.86, 1.18, float(look.get("eye_size", 0.5))))
+	_face.set_shader_parameter("eye_shape", int(look.get("eye_shape", 0)))
+	var fo := ShaderMaterial.new()
+	fo.shader = load("res://shaders/outline.gdshader")
+	fo.set_shader_parameter("thickness", 0.0045)
+	fo.set_shader_parameter("outline_color", skin.darkened(0.7))
+	_face.next_pass = fo
+	_show("head", _face)
+	# Hair
+	var hm := _mat(hair, 0.0045, Color(0.5, 0.52, 0.8))
+	if bool(look.get("hair_gradient", false)):
+		hm.set_shader_parameter("albedo2", _c("hair_color2", hair))
+		hm.set_shader_parameter("gradient", 1.0)
+	hm.set_shader_parameter("sheen", 0.55)
+	hm.set_shader_parameter("rim_strength", 0.3)
+	_show("hair_%d" % clampi(int(look.get("hair_style", 0)), 0, 5), hm)
+	# Outfit pieces, one material per colour role
+	var by_role := {}
+	for piece in outfit.pieces:
+		var role: String = outfit.pieces[piece]
+		if not by_role.has(role):
+			var m := _mat(_role_color(role), 0.0055)
+			if role == "metal":
+				m.set_shader_parameter("metal", 1.0)
+				m.set_shader_parameter("rim_strength", 0.45)
+			by_role[role] = m
+		_show(piece, by_role[role])
+
+
+func _show(part: String, mat: Material) -> void:
+	var mi: MeshInstance3D = parts.get(part)
+	if mi == null:
+		return
+	mi.visible = true
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+
+## Height, build and head size through bone scales applied after animation.
+func _apply_shape() -> void:
+	var shape := AvatarShape.new()
+	shape.build = float(look.get("build", 0.5))
+	shape.head = float(look.get("head", 0.5))
+	skeleton.add_child(shape)
+
+
+# ---------------------------------------------------------------- animation tree
+
+func _anim(clip: String) -> AnimationNodeAnimation:
+	var a := AnimationNodeAnimation.new()
+	a.animation = LIB + "/" + clip
+	return a
+
+
+func _upper_filter(node: AnimationNode) -> void:
+	node.filter_enabled = true
+	for b in UPPER:
+		node.set_filter_path(NodePath("Armature/Skeleton3D:" + b), true)
+	for i in skeleton.get_bone_count():
+		var bn := skeleton.get_bone_name(i)
+		if bn.get_slice("_", 0) in FINGER_ROOTS:
+			node.set_filter_path(NodePath("Armature/Skeleton3D:" + bn), true)
+
+
+func _build_tree(scene: Node3D) -> void:
+	tree = AnimationTree.new()
+	tree.name = "AnimTree"
+	scene.add_child(tree)
+	tree.root_node = NodePath("..")
+	var lib: AnimationLibrary = load(LIBS[body_type])
+	tree.add_animation_library(LIB, lib)
+	_grip_r = lib.get_meta("grip_r", Transform3D.IDENTITY)
+	_grip_l = lib.get_meta("grip_l", Transform3D.IDENTITY)
+	var bt := AnimationNodeBlendTree.new()
+
+	# Idle per stance
+	var idle := AnimationNodeTransition.new()
+	idle.xfade_time = 0.3
+	var stances := ["unarmed", "1h", "2h", "bow", "staff"]
+	for i in stances.size():
+		idle.add_input(stances[i])
+		bt.add_node("idle_" + stances[i], _anim(STANCE_IDLE[stances[i]]))
+	bt.add_node("idle", idle)
+	for i in stances.size():
+		bt.connect_node("idle", i, "idle_" + stances[i])
+
+	# Walk and jog blend spaces (x right, y forward), sprint
+	var walk := AnimationNodeBlendSpace2D.new()
+	walk.sync = true
+	walk.add_blend_point(_anim("Walk_Fwd_Loop"), Vector2(0, 1), -1, "Walk_Fwd_Loop")
+	walk.add_blend_point(_anim("Walk_Bwd_Loop"), Vector2(0, -1), -1, "Walk_Bwd_Loop")
+	walk.add_blend_point(_anim("Walk_L_Loop"), Vector2(-1, 0), -1, "Walk_L_Loop")
+	walk.add_blend_point(_anim("Walk_R_Loop"), Vector2(1, 0), -1, "Walk_R_Loop")
+	bt.add_node("walk", walk)
+	var jog := AnimationNodeBlendSpace2D.new()
+	jog.sync = true
+	var jog_pts := {"Jog_Fwd_Loop": Vector2(0, 1), "Jog_Fwd_L_Loop": Vector2(-0.7, 0.7), "Jog_Fwd_R_Loop": Vector2(0.7, 0.7),
+		"Jog_Left_Loop": Vector2(-1, 0), "Jog_Right_Loop": Vector2(1, 0), "Jog_Bwd_Loop": Vector2(0, -1),
+		"Jog_Bwd_L_Loop": Vector2(-0.7, -0.7), "Jog_Bwd_R_Loop": Vector2(0.7, -0.7)}
+	for k in jog_pts:
+		jog.add_blend_point(_anim(k), jog_pts[k], -1, k)
+	bt.add_node("jog", jog)
+	bt.add_node("sprint", _anim("Sprint_Loop"))
+	var gait := AnimationNodeTransition.new()
+	gait.xfade_time = 0.22
+	for g in ["idle", "walk", "jog", "sprint"]:
+		gait.add_input(g)
+	bt.add_node("gait", gait)
+	bt.connect_node("gait", 0, "idle")
+	bt.connect_node("gait", 1, "walk")
+	bt.connect_node("gait", 2, "jog")
+	bt.connect_node("gait", 3, "sprint")
+	bt.add_node("gait_speed", AnimationNodeTimeScale.new())
+	bt.connect_node("gait_speed", 0, "gait")
+
+	# Air
+	var air := AnimationNodeTransition.new()
+	air.xfade_time = 0.18
+	air.add_input("ground")
+	air.add_input("air")
+	bt.add_node("air", air)
+	bt.add_node("jump_loop", _anim("Jump_Loop"))
+	bt.connect_node("air", 0, "gait_speed")
+	bt.connect_node("air", 1, "jump_loop")
+
+	# Upper-body pose: guard, bow aim (pitch blend), staff cast idle
+	var pose := AnimationNodeTransition.new()
+	pose.xfade_time = 0.15
+	for p in ["guard", "aim", "cast"]:
+		pose.add_input(p)
+	bt.add_node("pose", pose)
+	var guard_seek := AnimationNodeTimeSeek.new()
+	bt.add_node("guard_anim", _anim("Sword_Block"))
+	bt.add_node("guard_seek", guard_seek)
+	bt.connect_node("guard_seek", 0, "guard_anim")
+	var aim_bs := AnimationNodeBlendSpace1D.new()
+	aim_bs.add_blend_point(_anim("Bow_Aim_Down"), -1.0, -1, "Bow_Aim_Down")
+	aim_bs.add_blend_point(_anim("Bow_Aim_Neutral"), 0.0, -1, "Bow_Aim_Neutral")
+	aim_bs.add_blend_point(_anim("Bow_Aim_Up"), 1.0, -1, "Bow_Aim_Up")
+	bt.add_node("aim_bs", aim_bs)
+	bt.add_node("cast_anim", _anim("Spell_Simple_Idle_Loop"))
+	bt.connect_node("pose", 0, "guard_seek")
+	bt.connect_node("pose", 1, "aim_bs")
+	bt.connect_node("pose", 2, "cast_anim")
+	var upper := AnimationNodeBlend2.new()
+	_upper_filter(upper)
+	bt.add_node("upper", upper)
+	bt.connect_node("upper", 0, "air")
+	bt.connect_node("upper", 1, "pose")
+
+	# Actions: two slots that crossfade, each time-warped by a seek every frame
+	var act := AnimationNodeTransition.new()
+	act.xfade_time = 0.1
+	act.allow_transition_to_self = false
+	act.add_input("a")
+	act.add_input("b")
+	bt.add_node("act", act)
+	for s in ["a", "b"]:
+		bt.add_node("act_" + s, _anim("Idle_Loop"))
+		bt.add_node("seek_" + s, AnimationNodeTimeSeek.new())
+		bt.connect_node("seek_" + s, 0, "act_" + s)
+	bt.connect_node("act", 0, "seek_a")
+	bt.connect_node("act", 1, "seek_b")
+	# A blend tree output feeds one input only, so full-body and upper-body
+	# actions share this node and toggle its bone filter.
+	_act_mix = AnimationNodeBlend2.new()
+	_upper_filter(_act_mix)
+	_act_mix.filter_enabled = false
+	bt.add_node("act_mix", _act_mix)
+	bt.connect_node("act_mix", 0, "upper")
+	bt.connect_node("act_mix", 1, "act")
+	bt.add_node("speed", AnimationNodeTimeScale.new())
+	bt.connect_node("speed", 0, "act_mix")
+	bt.connect_node("output", 0, "speed")
+	tree.tree_root = bt
+	tree.active = true
+	_p("gait_speed/scale", 1.0)
+	_p("speed/scale", 1.0)
+
+
+func _p(param: String, value: Variant) -> void:
+	tree.set("parameters/" + param, value)
+
+
+func _transition(node: String, state: String) -> void:
+	if tree.get("parameters/%s/current_state" % node) != state:
+		tree.set("parameters/%s/transition_request" % node, state)
+
+
+# ---------------------------------------------------------------- actions
+
+## Play a one-shot (or looping) clip. knots: pairs [game_t, clip_t] that warp
+## the clip in time (always include the start and the end). With no knots the
+## clip plays at speed. upper: only the upper body plays it (walk while
+## shooting or casting). hold: keep the last frame until stop_action().
+func play_action(clip: String, knots: Array = [], upper := false, fade_in := 0.1, fade_out := 0.18,
+		hold := false, loop := false) -> void:
+	var lib: AnimationLibrary = tree.get_animation_library(LIB)
+	if not lib.has_animation(clip):
+		push_warning("Avatar: no clip " + clip)
+		return
+	var length := lib.get_animation(clip).length
+	var ks: Array = knots
+	if ks.is_empty():
+		ks = [Vector2(0.0, 0.0), Vector2(length, length)]
+	# Retire the current slot into "previous" so it keeps moving while it fades.
+	if not _act.is_empty() and _w > 0.01:
+		_prev = _act
+		_prev_t = _act_t
+		_slot = 1 - _slot
+	var s := "a" if _slot == 0 else "b"
+	var node: AnimationNodeAnimation = (tree.tree_root as AnimationNodeBlendTree).get_node("act_" + s)
+	node.animation = LIB + "/" + clip
+	_act = {"clip": clip, "knots": ks, "end": (ks[-1] as Vector2).x, "hold": hold, "loop": loop, "len": length,
+		"fade_out": fade_out}
+	_act_t = 0.0
+	(tree.tree_root as AnimationNodeBlendTree).get_node("act").xfade_time = fade_in if _w > 0.01 else 0.0
+	_transition("act", s)
+	_p("seek_" + s + "/seek_request", _warp(ks, 0.0))
+	_upper_only = upper
+	_w_target = 1.0
+	_fade = fade_in
+
+
+func stop_action(fade_out := 0.2) -> void:
+	if _act.is_empty():
+		return
+	_w_target = 0.0
+	_fade = fade_out
+
+
+func is_acting() -> bool:
+	return not _act.is_empty() and _w_target > 0.0
+
+
+func action_clip() -> String:
+	return str(_act.get("clip", "")) if is_acting() else ""
+
+
+func _warp(knots: Array, t: float) -> float:
+	var n := knots.size()
+	if t <= (knots[0] as Vector2).x:
+		return (knots[0] as Vector2).y
+	for i in range(1, n):
+		var a: Vector2 = knots[i - 1]
+		var b: Vector2 = knots[i]
+		if t <= b.x:
+			var f := (t - a.x) / maxf(b.x - a.x, 1e-5)
+			return lerpf(a.y, b.y, f)
+	return (knots[n - 1] as Vector2).y
+
+
+func _process(delta: float) -> void:
+	if tree == null:
+		return
+	var dt := delta * time_scale
+	_update_actions(dt)
+	_update_locomotion(delta)
+	_update_face(delta)
+	_update_fx(delta)
+	_update_bow()
+	_p("speed/scale", time_scale)
+
+
+func _update_actions(dt: float) -> void:
+	if not _act.is_empty():
+		_act_t += dt
+		var t := _act_t
+		if bool(_act.loop):
+			t = fmod(_act_t, float(_act.end))
+		var ct := _warp(_act.knots, t)
+		_p(("seek_a" if _slot == 0 else "seek_b") + "/seek_request", clampf(ct, 0.0, float(_act.len)))
+		if _act_t >= float(_act.end) and not bool(_act.hold) and not bool(_act.loop) and _w_target > 0.0:
+			_w_target = 0.0
+			_fade = float(_act.fade_out)
+	if not _prev.is_empty():
+		_prev_t += dt
+		var pt := _warp(_prev.knots, minf(_prev_t, float(_prev.end)))
+		_p(("seek_b" if _slot == 0 else "seek_a") + "/seek_request", clampf(pt, 0.0, float(_prev.len)))
+		if _prev_t > float(_prev.end) + 0.5:
+			_prev = {}
+	var rate := dt / maxf(_fade, 0.001)
+	_w = move_toward(_w, _w_target, rate)
+	if _w <= 0.0 and _w_target <= 0.0:
+		_act = {}
+	if _act_mix.filter_enabled != _upper_only:
+		_act_mix.filter_enabled = _upper_only
+	_p("act_mix/blend_amount", _w)
+
+
+func _update_locomotion(delta: float) -> void:
+	# Idle by stance
+	if _stance_now != stance:
+		_stance_now = stance
+		_transition("idle", stance if stance in ["unarmed", "1h", "2h", "bow", "staff"] else "unarmed")
+	# Air
+	var want_air := airborne
+	if want_air != _air:
+		_air = want_air
+		_transition("air", "air" if _air else "ground")
+	# Gait
+	var spd := move_local.length()
+	var dir := move_local / spd if spd > 0.01 else Vector2(0, 1)
+	var g := "idle"
+	if spd > 0.35:
+		g = "walk"
+	if spd > 2.4:
+		g = "jog"
+	if spd > 6.4 and dir.y > 0.7:
+		g = "sprint"
+	if g != _gait:
+		_gait = g
+		_transition("gait", g)
+	var nat := 1.0
+	match g:
+		"walk":
+			nat = spd / WALK_NATURAL
+			_p("walk/blend_position", dir)
+		"jog":
+			nat = spd / JOG_NATURAL
+			_p("jog/blend_position", dir)
+		"sprint":
+			nat = spd / SPRINT_NATURAL
+	_p("gait_speed/scale", clampf(nat, 0.6, 1.6))
+	# Upper pose
+	var want_pose := 0.0
+	if guard:
+		_transition("pose", "guard")
+		_p("guard_seek/seek_request", 0.42)
+		want_pose = 1.0
+	elif aim > 0.0:
+		_transition("pose", "aim" if stance == "bow" else "cast")
+		_p("aim_bs/blend_position", clampf(aim_pitch / 0.7, -1.0, 1.0))
+		want_pose = aim
+	_pose_w = move_toward(_pose_w, want_pose, delta * 7.0)
+	_p("upper/blend_amount", _pose_w)
+
+
+# ---------------------------------------------------------------- face
+
+func _update_face(delta: float) -> void:
+	if _face == null:
+		return
+	_blink_t -= delta
+	if _blink_t <= 0.0:
+		_blink = 1.0
+		_blink_t = _rng.randf_range(2.0, 5.0)
+	_blink = maxf(_blink - delta * 7.0, 0.0)
+	var b := 1.0 - absf(_blink * 2.0 - 1.0) if _blink > 0.0 else 0.0
+	var ang := 0.0
+	var mouth := 0.0
+	match expression:
+		"fight":
+			ang = 1.0
+		"hurt":
+			ang = 0.6
+			mouth = 0.6
+			b = maxf(b, 0.45)
+		"shout":
+			ang = 1.0
+			mouth = 1.0
+		"dead":
+			b = 1.0
+	_face.set_shader_parameter("blink", b)
+	_face.set_shader_parameter("angry", ang)
+	_face.set_shader_parameter("mouth_open", mouth)
+
+
+# ---------------------------------------------------------------- weapons
+
+func _attach_hands() -> void:
+	_hand_r = BoneAttachment3D.new()
+	_hand_r.name = "HandR"
+	_hand_r.bone_name = "hand_r"
+	skeleton.add_child(_hand_r)
+	_hand_l = BoneAttachment3D.new()
+	_hand_l.name = "HandL"
+	_hand_l.bone_name = "hand_l"
+	skeleton.add_child(_hand_l)
+
+
+func set_weapon(kind: String, dual_wield := false) -> void:
+	for n in [_weapon_r, _weapon_l]:
+		if n:
+			n.queue_free()
+	_weapon_r = null
+	_weapon_l = null
+	_arrow = null
+	_staff_tip = null
+	_bow_string.clear()
+	weapon_kind = kind
+	dual = dual_wield and kind in ["sword", "dagger"]
+	var wdef: Dictionary = GameData.WEAPONS.get(kind, {})
+	stance = str(wdef.get("stance", "unarmed")) if kind != "" else "unarmed"
+	match kind:
+		"":
+			pass
+		"bow":
+			_weapon_l = _make_bow()
+		"staff":
+			_weapon_r = _make_staff()
+		_:
+			_weapon_r = _make_blade(_hand_r, _grip_r, kind)
+			if dual:
+				_weapon_l = _make_blade(_hand_l, _grip_l, kind)
+
+
+func _make_blade(hand: Node3D, grip: Transform3D, kind: String) -> Node3D:
+	var holder := Node3D.new()
+	holder.name = "Weapon"
+	hand.add_child(holder)
+	holder.transform = grip
+	var steel := _mat(Color(0.86, 0.9, 0.95), 0.004)
+	steel.set_shader_parameter("metal", 1.2)
+	steel.set_shader_parameter("rim_strength", 0.6)
+	blade_mat = steel
+	var guard_m := _mat(_c("trim_color", Color(0.8, 0.7, 0.4)), 0.004)
+	var grip_m := _mat(Color(0.25, 0.18, 0.14), 0.003)
+	for pair in [["blade", steel], ["guard", guard_m], ["grip", grip_m]]:
+		var m := Parts.get_mesh("w_%s_%s" % [kind, pair[0]])
+		if m:
+			var mi := MeshInstance3D.new()
+			mi.mesh = m
+			mi.material_override = pair[1]
+			holder.add_child(mi)
+	return holder
+
+
+func _make_bow() -> Node3D:
+	var holder := Node3D.new()
+	holder.name = "Bow"
+	_hand_l.add_child(holder)
+	# Limbs (bow z) along the grip, string side (bow y) back toward the archer.
+	var limb := _grip_l.basis.y
+	var string_side := -Vector3.UP
+	string_side = (string_side - limb * string_side.dot(limb)).normalized()
+	holder.transform = Transform3D(Basis(string_side.cross(limb), string_side, limb), _grip_l.origin)
+	var wood := _mat(Color(0.45, 0.3, 0.19), 0.004)
+	blade_mat = wood
+	var trim := _mat(_c("trim_color", Color(0.85, 0.75, 0.45)), 0.004)
+	for pair in [["w_bow_limbs", wood], ["w_bow_grip", trim]]:
+		var m := Parts.get_mesh(pair[0])
+		if m:
+			var mi := MeshInstance3D.new()
+			mi.mesh = m
+			mi.material_override = pair[1]
+			holder.add_child(mi)
+	var string_mat := _mat(Color(0.95, 0.93, 0.86), 0.0)
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.004
+	cyl.bottom_radius = 0.004
+	cyl.height = 1.0
+	cyl.radial_segments = 5
+	for i in 2:
+		var s := MeshInstance3D.new()
+		s.mesh = cyl
+		s.material_override = string_mat
+		holder.add_child(s)
+		_bow_string.append(s)
+	_arrow = Node3D.new()
+	_arrow.name = "Arrow"
+	holder.add_child(_arrow)
+	var am := Parts.get_mesh("w_arrow")
+	if am:
+		var mi := MeshInstance3D.new()
+		mi.mesh = am
+		mi.material_override = _mat(Color(0.62, 0.48, 0.32), 0.003)
+		_arrow.add_child(mi)
+	_arrow.visible = false
+	return holder
+
+
+func _make_staff() -> Node3D:
+	var holder := Node3D.new()
+	holder.name = "Staff"
+	_hand_r.add_child(holder)
+	holder.transform = _grip_r
+	var wood := _mat(Color(0.36, 0.24, 0.16), 0.004)
+	blade_mat = wood
+	var shaft := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.018
+	cyl.bottom_radius = 0.022
+	cyl.height = 1.6
+	cyl.radial_segments = 8
+	shaft.mesh = cyl
+	shaft.material_override = wood
+	shaft.position = Vector3(0, 0.35, 0)
+	holder.add_child(shaft)
+	# Head: a ring cradling a glowing crystal
+	var trim := _mat(_c("trim_color", Color(0.85, 0.75, 0.45)), 0.004)
+	trim.set_shader_parameter("metal", 1.0)
+	var ring := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.06
+	tor.outer_radius = 0.085
+	ring.mesh = tor
+	ring.material_override = trim
+	ring.position = Vector3(0, 1.2, 0)
+	ring.rotation_degrees = Vector3(90, 0, 0)
+	holder.add_child(ring)
+	var crystal := MeshInstance3D.new()
+	var pr := PrismMesh.new()
+	pr.size = Vector3(0.07, 0.16, 0.07)
+	crystal.mesh = pr
+	var cm := _mat(Color(0.55, 0.85, 1.0), 0.0)
+	cm.set_shader_parameter("emission", Color(0.25, 0.6, 0.9))
+	crystal.material_override = cm
+	crystal.position = Vector3(0, 1.22, 0)
+	holder.add_child(crystal)
+	_staff_tip = Node3D.new()
+	_staff_tip.position = Vector3(0, 1.22, 0)
+	holder.add_child(_staff_tip)
+	return holder
+
+
+## Blade base and tip in world space, for the swing trail.
+func blade_points() -> Array:
+	if _weapon_r == null or not weapon_kind in BLADE_LEN:
+		return []
+	var len: float = BLADE_LEN[weapon_kind]
+	var t := _weapon_r.global_transform
+	return [t * Vector3(0, 0.15, 0), t * Vector3(0, 0.15 + len, 0)]
+
+
+## Where spells and arrows leave from.
+func muzzle() -> Vector3:
+	if is_instance_valid(_staff_tip):
+		return _staff_tip.global_position
+	if _hand_r:
+		return _hand_r.global_position
+	return global_position + Vector3(0, 1.3, 0)
+
+
+func hand_position(right := true) -> Vector3:
+	return (_hand_r if right else _hand_l).global_position
+
+
+## Bow string: two pieces from the tips to the nock, which follows the right
+## hand while it is near (drawing).
+func _update_bow() -> void:
+	if _bow_string.is_empty() or _weapon_l == null:
+		return
+	var tip_top := Vector3(0, 0.1, 0.61)
+	var tip_bot := Vector3(0, 0.1, -0.61)
+	var rest := Vector3(0, 0.1, 0)
+	var nock := rest
+	var hand := _weapon_l.global_transform.affine_inverse() * _hand_r.global_position
+	var drawn := 0.0
+	if hand.length() < 0.95 and hand.y > 0.12 and aim > 0.3:
+		drawn = clampf(hand.y - 0.1, 0.0, 0.65)
+		nock = Vector3(0, 0.1 + drawn, clampf(hand.z, -0.05, 0.05))
+	_aim_string(_bow_string[0], tip_top, nock)
+	_aim_string(_bow_string[1], tip_bot, nock)
+	if _arrow:
+		_arrow.visible = drawn > 0.15
+		if _arrow.visible:
+			var d := (rest - nock).normalized()
+			_arrow.transform = Transform3D(_basis_y(d), nock)
+
+
+func _aim_string(mi: MeshInstance3D, a: Vector3, b: Vector3) -> void:
+	var d := b - a
+	var l := maxf(d.length(), 0.001)
+	mi.transform = Transform3D(_basis_y(d / l).scaled_local(Vector3(1, l, 1)), (a + b) * 0.5)
+
+
+static func _basis_y(y: Vector3) -> Basis:
+	var x := Vector3.RIGHT if absf(y.x) < 0.9 else Vector3.FORWARD
+	var z := x.cross(y).normalized()
+	x = y.cross(z).normalized()
+	return Basis(x, y, z)
+
+
+# ---------------------------------------------------------------- fx
+
+func hit_flash() -> void:
+	_flash = 1.0
+
+
+func set_glow(amount: float, color := Color(0.42, 0.88, 0.82)) -> void:
+	_glow = amount
+	_glow_color = color
+
+
+func dissolve(duration := 1.4) -> void:
+	_fade_t = 0.0
+	_fade_len = duration
+	expression = "dead"
+
+
+var _fx_last := Vector4(-1, -1, -1, -1)
+
+
+func _update_fx(delta: float) -> void:
+	_flash = maxf(_flash - delta * 6.0, 0.0)
+	var fade := 0.0
+	if _fade_t >= 0.0:
+		_fade_t += delta
+		fade = clampf((_fade_t - 0.6) / _fade_len, 0.0, 1.0)
+	var key := Vector4(_flash, _glow, fade, _glow_color.h)
+	if key == _fx_last:
+		return
+	_fx_last = key
+	for m in _mats + [_face]:
+		if m == null:
+			continue
+		m.set_shader_parameter("flash", _flash * 0.7)
+		m.set_shader_parameter("glow", _glow)
+		m.set_shader_parameter("glow_color", _glow_color)
+		m.set_shader_parameter("fade", fade)
+		if m.next_pass:
+			(m.next_pass as ShaderMaterial).set_shader_parameter("fade", fade)
