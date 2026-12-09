@@ -90,6 +90,9 @@ func _process(_d: float) -> bool:
 		_cam.fov = float(parts[3]) if parts.size() > 3 else 60.0
 		_cam.look_at(Vector3(lx, _num(l[1], lx, lz), lz))
 		_overrides(parts[4] if parts.size() > 4 else "")
+		var grass := root.find_child("Grass", true, false)
+		if grass and grass.has_method("fill_now"):
+			grass.fill_now(_cam.global_position)
 	_wait += 1
 	if _wait >= 6:
 		var out := "%s/%s.png" % [OS.get_cmdline_user_args()[0], parts[0]]

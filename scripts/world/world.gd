@@ -1,10 +1,8 @@
 extends Node3D
-## The Shard's world for phase 1: Hearthstead's plaza (safe zone), the wilds
-## to the north with Ashen Husks, and the Hollow Warden's arena at the end of
-## the path. Also the server's combat resolver.
+## The Shard's world: Floor 1 (Hearthstead and its wilds), the secret boss
+## dungeon hidden on it, and the server's combat resolver.
 
 const HUD_SCRIPT := preload("res://scripts/ui/hud.gd")
-const ARENA_CENTER := Vector3(262, 0, -222)    # Layout.ARENA
 
 var entities: Node3D
 var spawner: MultiplayerSpawner
@@ -13,6 +11,20 @@ var local_player: Player = null
 var intro_cam: Camera3D
 var _mob_serial := 0
 var _player_serial := {}
+var _loot_serial := 0
+var _loot_rng := RandomNumberGenerator.new()
+var _loot_t := 0.0
+var _full_warned := {}           # peer -> time we last said their bag was full
+
+# The Hollow (boss dungeon) and the floor's state, owned by the server and
+# mirrored to every peer through cl_state.
+var gates_open := [false, false]
+var boss_dead := false
+var floor_cleared := false
+var _dungeon_t := 0.0
+var _dungeon_empty := 0.0
+var _underground := false
+var _env_saved := {}
 
 
 func _ready() -> void:
@@ -45,8 +57,11 @@ func _ready() -> void:
 		hud.world = self
 		add_child(hud)
 
+	_loot_rng.randomize()
 	if multiplayer.is_server():
 		multiplayer.peer_disconnected.connect(_on_peer_left)
+		floor_cleared = bool(_shard_state().get("floor1_cleared", false))
+		_apply_state()
 		_spawn_all_mobs()
 		if not Net.dedicated:
 			_request_spawn_local()
@@ -58,7 +73,9 @@ func _ready() -> void:
 @rpc("any_peer", "call_remote", "reliable")
 func srv_client_ready() -> void:
 	if multiplayer.is_server():
-		Net.ready_peers[multiplayer.get_remote_sender_id()] = true
+		var pid := multiplayer.get_remote_sender_id()
+		Net.ready_peers[pid] = true
+		cl_state.rpc_id(pid, _state())
 
 
 func _request_spawn_local() -> void:
@@ -67,7 +84,8 @@ func _request_spawn_local() -> void:
 	var c := Profile.character
 	var info := {"name": c.name, "level": c.level, "xp": c.xp, "look": c.look, "weapon": c.weapon,
 		"stats": c.stats, "stat_points": c.stat_points, "sigil": c.sigil, "parries": c.parries,
-		"trait": Profile.ensure_trait(), "mastery": c.get("mastery", {})}
+		"trait": Profile.ensure_trait(), "mastery": c.get("mastery", {}),
+		"inv": c.get("inv", []), "aur": c.get("aur", 0), "wuid": c.get("weapon_uid", 0)}
 	if multiplayer.is_server():
 		srv_spawn_player(info)
 	else:
@@ -81,6 +99,19 @@ func request_new_life() -> void:
 
 func _process(delta: float) -> void:
 	_step_client_proj(delta)
+	if multiplayer.is_server():
+		_loot_t += delta
+		if _loot_t >= 0.2:
+			_loot_tick()
+			_loot_t = 0.0
+		_dungeon_t += delta
+		if _dungeon_t >= 0.5:
+			_dungeon_tick(_dungeon_t)
+			_dungeon_t = 0.0
+	if not Net.dedicated and DisplayServer.get_name() != "headless":
+		var under := local_player != null and is_instance_valid(local_player) and Dungeon.contains(local_player.global_position)
+		if under != _underground:
+			_set_underground(under)
 	if local_player == null or not is_instance_valid(local_player):
 		local_player = null
 		for p in players():
@@ -98,6 +129,10 @@ func _spawn_entity(data: Dictionary) -> Node:
 		var p := Player.new()
 		p.setup(data)
 		return p
+	if data.t == "loot":
+		var l := LootDrop.new()
+		l.setup(data)
+		return l
 	var m := Mob.new()
 	m.setup(data)
 	return m
@@ -142,6 +177,27 @@ func srv_spawn_player(info: Dictionary) -> void:
 	var m_in: Dictionary = info.get("mastery", {}) if typeof(info.get("mastery")) == TYPE_DICTIONARY else {}
 	for k in GameData.WEAPON_ORDER:
 		mastery[k] = clampi(int(m_in.get(k, 0)), 0, GameData.mastery_xp_for(GameData.MASTERY_MAX))
+	# The bag: known items only; the weapon in hand must be in it.
+	var san: Array = GameData.sanitize_inv(info.get("inv", []))
+	var bag: Array = san[0]
+	var wuid := int(info.get("wuid", 0))
+	var held := -1
+	for i in bag.size():
+		var e: Dictionary = bag[i]
+		if not e.is_empty() and GameData.is_weapon_item(str(e.id)) and (int(e.u) == wuid or held < 0):
+			held = i
+			if int(e.u) == wuid:
+				break
+	if held < 0:
+		held = 0
+		for i in bag.size():
+			if (bag[i] as Dictionary).is_empty():
+				held = i
+				break
+		bag[held] = {"id": weapon, "n": 1, "r": 0, "u": int(san[1])}
+	wuid = int(bag[held].u)
+	weapon = str(bag[held].id)
+	var purse := clampi(int(info.get("aur", 0)), 0, 100000000)
 	_player_serial[id] = int(_player_serial.get(id, 0)) + 1
 	var ang := randf() * TAU
 	var pos := Vector3(cos(ang), 0, sin(ang)) * randf_range(4.0, 7.0)
@@ -150,7 +206,8 @@ func srv_spawn_player(info: Dictionary) -> void:
 	spawner.spawn({"t": "player", "id": id, "serial": _player_serial[id], "name": char_name,
 		"level": lvl, "xp": maxi(int(info.get("xp", 0)), 0), "pos": pos, "facing": 0.0,
 		"look": GameData.sanitize_look(look_in), "weapon": weapon, "trait": trait_id, "sigil": sigil,
-		"stats": st, "stat_points": budget - spent, "parries": maxi(int(info.get("parries", 0)), 0), "mastery": mastery})
+		"stats": st, "stat_points": budget - spent, "parries": maxi(int(info.get("parries", 0)), 0), "mastery": mastery,
+		"inv": bag, "aur": purse, "wuid": wuid})
 	print("[Shard] %s (Lv %d, %s) entered as peer %d" % [char_name, lvl, weapon, id])
 
 
@@ -173,14 +230,23 @@ func _spawn_all_mobs() -> void:
 				if not Terrain.is_wet(p.x, p.y, 1):
 					break
 			_spawn_mob(str(c[0]), Vector3(p.x, Terrain.at(p) + 0.3, p.y))
-	var arena := Layout.ARENA + Vector2(0, -6)
-	_spawn_mob("warden", Vector3(arena.x, Terrain.at(arena) + 0.3, arena.y))
+	for i in Dungeon.SPAWNS.size():
+		_spawn_dungeon_mob(i)
 
 
-func _spawn_mob(kind: String, pos: Vector3) -> void:
+func _spawn_dungeon_mob(i: int) -> void:
+	var sp: Array = Dungeon.SPAWNS[i]
+	var pos: Vector3 = Dungeon.ORIGIN + (sp[1] as Vector3) + Vector3(0, 0.3, 0)
+	_spawn_mob(str(sp[0]), pos, int(sp[2]), i)
+
+
+func _spawn_mob(kind: String, pos: Vector3, room := -1, slot := -1) -> void:
 	_mob_serial += 1
+	var face := randf() * TAU
+	if GameData.MOBS[kind].get("boss", false):
+		face = 0.0 if room < 0 else PI          # the Warden faces the chamber's door
 	spawner.spawn({"t": "mob", "kind": kind, "node_name": "M%d" % _mob_serial, "pos": pos,
-		"facing": 0.0 if GameData.MOBS[kind].get("boss", false) else randf() * TAU})
+		"facing": face, "room": room, "slot": slot})
 
 
 func players() -> Array[Player]:
@@ -399,6 +465,15 @@ func _kill(t: Entity, killer: Entity) -> void:
 			cause = "Slain by %s (player)" % killer.entity_name
 		tp.send_feedback("died", 0.0, cause)
 		_all(&"fx_banner", "%s has fallen" % tp.entity_name, 1)
+		# Everything they carried stays where they fell.
+		var belongings: Array = []
+		for e: Dictionary in tp.inv:
+			if not e.is_empty():
+				belongings.append({"id": e.id, "n": e.n, "r": e.r})
+		spawn_loot(tp.global_position, belongings, tp.aur, 0, "%s's belongings" % tp.entity_name, 0.0, 900.0, true)
+		for i in tp.inv.size():
+			tp.inv[i] = {}
+		tp.aur = 0
 		print("[Shard] %s died: %s" % [tp.entity_name, cause])
 		get_tree().create_timer(3.5).timeout.connect(func():
 			if is_instance_valid(tp):
@@ -411,16 +486,23 @@ func _kill(t: Entity, killer: Entity) -> void:
 				if p.peer_id == pid and not p.dead:
 					_give_xp(p, xp)
 					p.gain_mastery(GameData.MASTERY_XP_KILL * (5 if m.is_boss else 1))
+		_mob_loot(m, killer)
 		if m.is_boss:
 			_all(&"fx_banner", "%s defeated" % m.entity_name, 2)
 			_boss_sigils(m, killer)
+			if m.room >= 0:
+				boss_dead = true
+				_sync_state()
 		var kind := m.kind
 		var home := m.spawn_pos
 		var respawn: float = m.def.respawn
+		var in_dungeon := m.room >= 0
 		get_tree().create_timer(2.5).timeout.connect(func():
 			if is_instance_valid(m):
 				m.queue_free())
-		get_tree().create_timer(respawn).timeout.connect(func(): _spawn_mob(kind, home))
+		# The Hollow's monsters come back only when it resets (see _dungeon_tick).
+		if not in_dungeon:
+			get_tree().create_timer(respawn).timeout.connect(func(): _spawn_mob(kind, home))
 
 
 func _give_xp(p: Player, amount: int) -> void:
@@ -749,6 +831,10 @@ func _boss_sigils(boss: Mob, killer: Entity) -> void:
 		var f := FileAccess.open(shard_state_path, FileAccess.WRITE)
 		if f:
 			f.store_string(JSON.stringify(state))
+		floor_cleared = true
+		_sync_state()
+		get_tree().create_timer(3.5).timeout.connect(func():
+			_all(&"fx_banner", "Floor 1 cleared  ·  The Spire's gate is open", 2))
 		for pid in boss.contributors:
 			for p in players():
 				if p.peer_id == pid and not p.dead and p.sigil == "":
@@ -927,3 +1013,285 @@ func _step_client_proj(delta: float) -> void:
 			if float(p.idle) > 0.8:
 				p.node.queue_free()
 				_client_proj.erase(id)
+
+
+# ---------------------------------------------------------------- loot (server)
+
+## Drop things on the ground. owner: only that player may take it for
+## free_after seconds (0: anyone at once).
+func spawn_loot(pos: Vector3, items: Array, aur: int, owner: int, label := "", free_after := 30.0, life := 240.0,
+		belongings := false) -> Node:
+	if not multiplayer.is_server() or (items.is_empty() and aur <= 0):
+		return null
+	_loot_serial += 1
+	var tier := -1
+	for it: Dictionary in items:
+		if GameData.is_weapon_item(str(it.id)):
+			tier = maxi(tier, int(it.get("r", 0)))
+	if belongings:
+		tier = 9
+	if label == "":
+		label = _loot_label(items, aur)
+	var node: LootDrop = spawner.spawn({"t": "loot", "node_name": "L%d" % _loot_serial, "pos": _ground_at(pos),
+		"tier": tier, "label": label, "owner": owner})
+	node.items = items.duplicate(true)
+	node.aur = aur
+	var t := Time.get_ticks_msec() / 1000.0
+	node.free_at = t + free_after
+	node.expires_at = t + life
+	return node
+
+
+func _loot_label(items: Array, aur: int) -> String:
+	var parts: Array = []
+	for it: Dictionary in items:
+		var n := int(it.get("n", 1))
+		parts.append(GameData.item_name(it) + (" x%d" % n if n > 1 else ""))
+		if parts.size() >= 3:
+			break
+	if items.size() > 3:
+		parts.append("...")
+	if aur > 0:
+		parts.append("%d Aur" % aur)
+	return "  ·  ".join(parts)
+
+
+## The floor under a point (the Hollow's or the open floor's).
+func _ground_at(pos: Vector3) -> Vector3:
+	var q := PhysicsRayQueryParameters3D.create(pos + Vector3(0, 2.0, 0), pos + Vector3(0, -8.0, 0), 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty():
+		return hit.position
+	if not Dungeon.contains(pos):
+		pos.y = Terrain.height_at(pos.x, pos.z)
+	return pos
+
+
+func _mob_loot(m: Mob, killer: Entity) -> void:
+	var dungeon := m.room >= 0
+	if m.is_boss:
+		# Everyone who fought gets their own drop.
+		var i := 0
+		for pid in m.contributors:
+			var roll := GameData.roll_loot(m.kind, _loot_rng, dungeon)
+			var off := Vector3(cos(i * 2.4), 0, sin(i * 2.4)) * (1.5 + i * 0.4)
+			spawn_loot(m.global_position + off, roll.items, int(roll.aur), int(pid), "", 120.0, 900.0)
+			i += 1
+		return
+	var roll := GameData.roll_loot(m.kind, _loot_rng, dungeon)
+	var owner := (killer as Player).peer_id if killer is Player else 0
+	spawn_loot(m.global_position, roll.items, int(roll.aur), owner)
+
+
+func _loot_tick() -> void:
+	var t := Time.get_ticks_msec() / 1000.0
+	for c in entities.get_children():
+		var l := c as LootDrop
+		if l == null or l.is_queued_for_deletion():
+			continue
+		if t > l.expires_at:
+			l.queue_free()
+			continue
+		for p in players():
+			if p.dead:
+				continue
+			var d := p.global_position.distance_to(l.global_position)
+			if l.block_peer == p.peer_id:
+				if d > 3.0:
+					l.block_peer = 0
+				continue
+			if d > 1.9 or (l.owner_peer != 0 and l.owner_peer != p.peer_id and t < l.free_at):
+				continue
+			_take(p, l, t)
+			break
+
+
+func _take(p: Player, l: LootDrop, t: float) -> void:
+	var got: Array = []
+	if l.aur > 0:
+		p.aur += l.aur
+		got.append("aur:%d:0" % l.aur)
+		l.aur = 0
+	var left: Array = []
+	for it: Dictionary in l.items:
+		var n := int(it.get("n", 1))
+		var rest := p.add_item(it)
+		if rest < n:
+			got.append("%s:%d:%d" % [it.id, n - rest, int(it.get("r", 0))])
+		if rest > 0:
+			var keep := it.duplicate()
+			keep.n = rest
+			left.append(keep)
+	l.items = left
+	if not got.is_empty():
+		p.push_inv()
+		p.send_feedback("loot", 0.0, ";".join(got))
+	elif t - float(_full_warned.get(p.peer_id, 0.0)) > 4.0:
+		_full_warned[p.peer_id] = t
+		p.send_feedback("loot", 0.0, "full")
+	if left.is_empty() and l.aur <= 0:
+		l.queue_free()
+
+
+# ---------------------------------------------------------------- the Hollow (server)
+
+func _dungeon_tick(dt: float) -> void:
+	var changed := false
+	for r in 2:
+		if not gates_open[r] and _room_alive(r) == 0:
+			gates_open[r] = true
+			changed = true
+			for p in players():
+				if Dungeon.contains(p.global_position):
+					p.send_feedback("gate", float(r), "")
+	if changed:
+		_sync_state()
+	# Once nobody has been inside for a while, everything comes back.
+	var anyone := false
+	for p in players():
+		if not p.dead and Dungeon.contains(p.global_position):
+			anyone = true
+			break
+	if anyone:
+		_dungeon_empty = 0.0
+		return
+	_dungeon_empty += dt
+	if _dungeon_empty < 60.0:
+		return
+	var alive := {}
+	for m in mobs():
+		if m.room >= 0 and not m.dead:
+			alive[m.slot] = true
+	var dirty: bool = boss_dead or gates_open[0] or gates_open[1] or alive.size() < Dungeon.SPAWNS.size()
+	if not dirty:
+		return
+	for i in Dungeon.SPAWNS.size():
+		if not alive.has(i):
+			_spawn_dungeon_mob(i)
+	gates_open = [false, false]
+	boss_dead = false
+	_sync_state()
+
+
+func _room_alive(r: int) -> int:
+	var n := 0
+	for m in mobs():
+		if m.room == r and not m.dead:
+			n += 1
+	return n
+
+
+## A player pressed E at something (server checks they are really there).
+func on_interact(p: Player, what: String) -> void:
+	var at := p.global_position
+	match what:
+		"hollow":
+			if at.distance_to(Settlements.dungeon_door) < 5.0:
+				p.teleport(Dungeon.ORIGIN + Dungeon.ARRIVE, 0.0)
+				p.send_feedback("zone", 0.0, "hollow")
+		"hollow_exit", "boss_exit":
+			var spot: Vector3 = Dungeon.ORIGIN + (Dungeon.EXIT if what == "hollow_exit" else Dungeon.BOSS_EXIT)
+			if at.distance_to(spot) < 4.0 and (what == "hollow_exit" or boss_dead):
+				var face := Settlements.dungeon_face
+				var out := Settlements.dungeon_door + Vector3(face.x, 0, face.y) * 3.5
+				out.y = Terrain.height_at(out.x, out.z) + 0.3
+				p.teleport(out, atan2(-face.x, -face.y))
+		"spire":
+			if floor_cleared and at.distance_to(Settlements.spire_gate_pos) < 8.0:
+				p.send_feedback("spire", 0.0, "")
+
+
+## Where the E key does something, for the HUD's prompt (client side) and
+## the server's distance checks.
+func interactables() -> Array:
+	var out: Array = [
+		{"what": "shop", "pos": Vector3(Layout.shop_pos().x, 0, Layout.shop_pos().y), "flat": true, "r": GameData.SHOP_RANGE,
+			"text": "Trade with the Provisioner"},
+		{"what": "hollow", "pos": Settlements.dungeon_door, "r": 3.2, "text": "Step through the archway"},
+		{"what": "hollow_exit", "pos": Dungeon.ORIGIN + Dungeon.EXIT, "r": 2.6, "text": "Return to the surface"},
+	]
+	if boss_dead:
+		out.append({"what": "boss_exit", "pos": Dungeon.ORIGIN + Dungeon.BOSS_EXIT, "r": 2.6, "text": "Return to the surface"})
+	if floor_cleared:
+		out.append({"what": "spire", "pos": Settlements.spire_gate_pos, "r": 7.0, "text": "Climb to Floor 2"})
+	return out
+
+
+func _state() -> Dictionary:
+	return {"gates": gates_open.duplicate(), "boss_dead": boss_dead, "floor_cleared": floor_cleared}
+
+
+func _sync_state() -> void:
+	_apply_state()
+	for pid in Net.ready_peers:
+		cl_state.rpc_id(pid, _state())
+
+
+@rpc("authority", "call_remote", "reliable")
+func cl_state(st: Dictionary) -> void:
+	var g: Array = st.get("gates", [false, false])
+	gates_open = [bool(g[0]), bool(g[1])]
+	boss_dead = bool(st.get("boss_dead", false))
+	floor_cleared = bool(st.get("floor_cleared", false))
+	_apply_state()
+
+
+## Show the state: gates up or down, the chamber's way out, the Spire's gate.
+func _apply_state() -> void:
+	for gi in 2:
+		Dungeon.set_gate(gi, gates_open[gi], true)
+	if is_instance_valid(Dungeon.boss_exit_node):
+		Dungeon.boss_exit_node.visible = boss_dead
+	if Settlements.spire_door and is_instance_valid(Settlements.spire_door):
+		Settlements.spire_door.visible = not floor_cleared
+	if Settlements.spire_portal and is_instance_valid(Settlements.spire_portal):
+		Settlements.spire_portal.visible = floor_cleared
+
+
+# ---------------------------------------------------------------- underground light (clients)
+
+## In the Hollow there is no sky: dim cold ambient light, no sun, thick dark
+## air for the torches to glow through.
+func _set_underground(on: bool) -> void:
+	_underground = on
+	if WorldBuilder.level == null or not is_instance_valid(WorldBuilder.level):
+		return
+	var we: WorldEnvironment = null
+	for c in WorldBuilder.level.get_children():
+		if c is WorldEnvironment:
+			we = c
+	var sun := WorldBuilder.level.get_node_or_null("Sun") as DirectionalLight3D
+	if we == null:
+		return
+	var env := we.environment
+	var keys := ["ambient_light_source", "ambient_light_color", "ambient_light_energy", "reflected_light_source",
+		"fog_light_color", "fog_density", "fog_aerial_perspective", "fog_sun_scatter", "fog_height_density",
+		"volumetric_fog_enabled", "volumetric_fog_density", "volumetric_fog_albedo", "volumetric_fog_emission",
+		"tonemap_exposure", "glow_intensity", "glow_hdr_threshold"]
+	if on:
+		_env_saved.clear()
+		for k in keys:
+			_env_saved[k] = env.get(k)
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		env.ambient_light_color = Color(0.32, 0.38, 0.5)
+		env.ambient_light_energy = 0.22
+		env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+		env.fog_light_color = Color(0.03, 0.035, 0.05)
+		env.fog_density = 0.018
+		env.fog_aerial_perspective = 0.0
+		env.fog_sun_scatter = 0.0
+		env.fog_height_density = 0.0
+		env.volumetric_fog_enabled = true
+		env.volumetric_fog_density = 0.02
+		env.volumetric_fog_albedo = Color(0.8, 0.8, 0.85)
+		env.volumetric_fog_emission = Color(0, 0, 0)
+		env.tonemap_exposure = 1.25
+		env.glow_intensity = 0.8
+		env.glow_hdr_threshold = 0.9
+		if sun:
+			sun.visible = false
+	else:
+		for k in _env_saved:
+			env.set(k, _env_saved[k])
+		if sun:
+			sun.visible = true

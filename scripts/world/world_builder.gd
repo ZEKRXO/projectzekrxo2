@@ -10,8 +10,7 @@ class_name WorldBuilder
 ## dedicated server builds exactly the same solid world without any visuals.
 
 const SAFE_R := GameData.SAFE_ZONE_RADIUS
-const ARENA := Vector3(262, 0, -222)          # Layout.ARENA, for the compass
-const ARENA_R := Layout.ARENA_R
+const SPIRE := Vector3(-620, 0, -520)         # Layout.TOWER, for the compass
 const CHUNK := 64.0
 const OCC := 16.0
 
@@ -55,6 +54,7 @@ static func build(root: Node3D) -> void:
 	_ground()
 	Settlements.build()
 	Wilds.build()
+	Dungeon.build(level, visual)
 	if visual:
 		_water()
 		_sky_dressing()
@@ -146,12 +146,13 @@ static func put(parent: Node3D, mesh: Mesh, mat: Material, t: Transform3D, shado
 ## Queue one copy of a mesh; _flush draws every copy in its chunk at once.
 ## `custom` reaches the shader as INSTANCE_CUSTOM (foliage: r brightness,
 ## g warmth).
-static func add(mesh: Mesh, t: Transform3D, range_end := 0.0, shadow := true, custom := Color(0, 0, 0, 0)) -> void:
+static func add(mesh: Mesh, t: Transform3D, range_end := 0.0, shadow := true, custom := Color(0, 0, 0, 0),
+		range_begin := 0.0) -> void:
 	if not visual or mesh == null:
 		return
 	if not _batches.has(mesh):
 		_batches[mesh] = {}
-		_opts[mesh] = [range_end, shadow]
+		_opts[mesh] = [range_end, shadow, range_begin]
 	var key := Vector2i(floori(t.origin.x / CHUNK), floori(t.origin.z / CHUNK))
 	var per: Dictionary = _batches[mesh]
 	if not per.has(key):
@@ -183,6 +184,10 @@ static func _flush() -> void:
 				mmi.visibility_range_end = r
 				mmi.visibility_range_end_margin = r * 0.1
 				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			var rb: float = opts[2]
+			if rb > 0.0:
+				mmi.visibility_range_begin = rb
+				mmi.visibility_range_begin_margin = 36.0
 			if not opts[1]:
 				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			root.add_child(mmi)
@@ -251,51 +256,81 @@ static func _environment() -> void:
 	var sky := Sky.new()
 	var sm := ShaderMaterial.new()
 	sm.shader = load("res://shaders/sky.gdshader")
-	sm.set_shader_parameter("noise_tex", noise_tex())
+	sm.set_shader_parameter("cloud_noise", _noise_image_tex(31, 0.0065, 5, 512))
+	sm.set_shader_parameter("detail_noise", _noise_image_tex(57, 0.02, 3, 256))
 	sky.sky_material = sm
-	sky.radiance_size = Sky.RADIANCE_SIZE_128
+	sky.radiance_size = Sky.RADIANCE_SIZE_256
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.42
+	env.ambient_light_energy = 1.0
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	# Filmic with a white point of 6 stays close to linear through the mid
-	# tones (white 1.0 lifts everything toward white and washes the colours
-	# out); glow only on true highlights (crystals, flames, the sun).
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_white = 6.0
-	env.tonemap_exposure = 1.2
+	# AgX: a filmic response that rolls bright light off gently and keeps
+	# colours believable instead of neon.
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.0
+	env.tonemap_agx_contrast = 1.18
 	env.glow_enabled = true
-	env.glow_intensity = 0.7
-	env.glow_bloom = 0.0
-	env.glow_hdr_threshold = 1.1
-	# Only a breath of haze: the floor is small enough to see across, and
-	# thicker fog turned everything past the town milky.
+	env.glow_intensity = 0.45
+	env.glow_bloom = 0.02
+	env.glow_hdr_threshold = 1.2
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	# Aerial perspective: far hills and mountains fade into the sky's blue,
+	# warmer toward the sun.
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.77, 0.86, 0.97)
-	env.fog_density = 0.00016
-	env.fog_aerial_perspective = 0.5
+	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+	env.fog_light_color = Color(0.68, 0.78, 0.92)
+	env.fog_density = 0.00042
+	env.fog_aerial_perspective = 0.85
 	env.fog_sky_affect = 0.0
-	env.fog_height = -25.0
-	env.fog_height_density = 0.012
+	env.fog_sun_scatter = 0.12
+	env.fog_height = -40.0
+	env.fog_height_density = 0.006
 	env.ssao_enabled = true
-	env.ssao_intensity = 1.2
+	env.ssao_radius = 1.6
+	env.ssao_intensity = 1.8
+	env.ssao_power = 1.4
+	env.ssao_light_affect = 0.12
+	env.ssil_enabled = true
+	env.ssil_radius = 4.0
+	env.ssil_intensity = 0.7
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.1
-	env.adjustment_contrast = 1.04
+	env.adjustment_saturation = 1.06
+	env.adjustment_contrast = 1.02
 	we.environment = env
 	level.add_child(we)
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
-	# Low in the west-south-west: side light that models the mountains and
-	# hills from the usual viewpoints, with long soft shadows.
-	sun.rotation_degrees = Vector3(-40, -70, 0)
-	sun.light_color = Color(1.0, 0.95, 0.86)
-	sun.light_energy = 1.1
+	# Mid-morning sun from the south-west: long enough shadows to model the
+	# hills and mountains, high enough to light the valleys.
+	sun.rotation_degrees = Vector3(-38, -58, 0)
+	sun.light_color = Color(1.0, 0.95, 0.87)
+	sun.light_energy = 2.0
+	sun.light_angular_distance = 0.6
 	sun.shadow_enabled = true
-	sun.shadow_blur = 1.5
-	sun.directional_shadow_max_distance = 160.0
+	sun.shadow_blur = 1.0
+	sun.shadow_bias = 0.04
+	sun.shadow_normal_bias = 1.2
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 320.0
+	sun.directional_shadow_split_1 = 0.06
+	sun.directional_shadow_split_2 = 0.18
+	sun.directional_shadow_split_3 = 0.45
+	sun.directional_shadow_blend_splits = true
 	level.add_child(sun)
+
+
+## A tiling noise texture made right away (not in a thread), for the sky.
+static func _noise_image_tex(seed: int, freq: float, octaves: int, size: int) -> ImageTexture:
+	var n := FastNoiseLite.new()
+	n.seed = seed
+	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n.frequency = freq
+	n.fractal_octaves = octaves
+	var img := n.get_seamless_image(size, size)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
 
 
 static func _ground() -> void:
@@ -307,41 +342,45 @@ static func _ground() -> void:
 	var rim := StaticBody3D.new()
 	rim.name = "Rim"
 	level.add_child(rim)
-	var n := 120
+	var n := 240
 	for i in n:
 		var a := TAU * (i + 0.5) / n
 		var p := Layout.C + Vector2(cos(a), sin(a)) * (Layout.R - 1.5)
 		var cs := CollisionShape3D.new()
 		var bs := BoxShape3D.new()
-		bs.size = Vector3(1.0, 80.0, TAU * Layout.R / n + 1.0)
+		bs.size = Vector3(1.0, 120.0, TAU * Layout.R / n + 1.0)
 		cs.shape = bs
-		cs.transform = Transform3D(Basis(Vector3.UP, -a), Vector3(p.x, Terrain.at(p) + 25.0, p.y))
+		cs.transform = Transform3D(Basis(Vector3.UP, -a), Vector3(p.x, Terrain.at(p) + 40.0, p.y))
 		rim.add_child(cs)
 	if not visual:
 		return
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/terrain.gdshader")
 	mat.set_shader_parameter("noise_tex", noise_tex())
+	mat.set_shader_parameter("albedo_arr", ground_array("albedo"))
+	mat.set_shader_parameter("normal_arr", ground_array("normal"))
 	var fc := PackedVector2Array()
 	var fa := PackedFloat32Array()
 	var fk := PackedFloat32Array()
-	for i in Layout.FIELDS.size():
-		var f: Array = Layout.FIELDS[i]
+	for f: Array in Layout.FIELDS:
 		fc.append(f[0])
 		fa.append(deg_to_rad(f[2]))
-		fk.append(0.0 if Settlements.WHEAT_FIELDS.has(i) else 1.0)
+		fk.append(float(f[3]))
+	while fc.size() < 8:
+		fc.append(Vector2(1e5, 1e5))
+		fa.append(0.0)
+		fk.append(0.0)
 	mat.set_shader_parameter("field_c", fc)
 	mat.set_shader_parameter("field_a", fa)
 	mat.set_shader_parameter("field_kind", fk)
+	mat.set_shader_parameter("field_count", Layout.FIELDS.size())
 	mat.set_shader_parameter("town", Layout.TOWN)
 	mat.set_shader_parameter("plaza_r", Layout.PLAZA_R)
-	mat.set_shader_parameter("arena_c", Layout.ARENA)
-	mat.set_shader_parameter("arena_r", Layout.ARENA_R)
-	var mi := MeshInstance3D.new()
-	mi.name = "Terrain"
-	mi.mesh = Terrain.build_mesh()
-	mi.material_override = mat
-	level.add_child(mi)
+	mat.set_shader_parameter("town_wall", Layout.TOWN_WALL)
+	var ground := Node3D.new()
+	ground.name = "Terrain"
+	level.add_child(ground)
+	Terrain.build_chunks(ground, mat)
 	var cliff := ShaderMaterial.new()
 	cliff.shader = load("res://shaders/cliff.gdshader")
 	cliff.set_shader_parameter("noise_tex", noise_tex())
@@ -350,6 +389,47 @@ static func _ground() -> void:
 	sk.mesh = Terrain.skirt_mesh()
 	sk.material_override = cliff
 	level.add_child(sk)
+
+
+const GROUND_LAYERS := ["grass", "dirt", "rock", "sand", "forest", "cobble", "snow"]
+static var _arrays := {}
+
+
+## The ground materials as one texture array (albedo or normal), layer
+## order as GROUND_LAYERS.
+static func ground_array(kind: String) -> Texture2DArray:
+	if _arrays.has(kind):
+		return _arrays[kind]
+	var imgs: Array[Image] = []
+	var fmt := -1
+	for layer: String in GROUND_LAYERS:
+		var ext := "jpg" if kind == "albedo" else "png"
+		var tex := load("res://assets/textures/ground_%s_%s.%s" % [layer, kind, ext]) as Texture2D
+		var img := tex.get_image()
+		imgs.append(img)
+		if fmt == -1:
+			fmt = img.get_format()
+		elif img.get_format() != fmt:
+			fmt = -2
+	# Mixed formats (or no mipmaps): fall back to plain RGBA8 with mipmaps.
+	var plain := fmt == -2
+	for img in imgs:
+		if not img.has_mipmaps():
+			plain = true
+	if plain:
+		for i in imgs.size():
+			var img := imgs[i]
+			if img.is_compressed():
+				img.decompress()
+			img.convert(Image.FORMAT_RGBA8)
+			if kind == "normal":
+				# Store the normal as RG like the VRAM-compressed path.
+				pass
+			img.generate_mipmaps()
+	var arr := Texture2DArray.new()
+	arr.create_from_images(imgs)
+	_arrays[kind] = arr
+	return arr
 
 
 # ------------------------------------------------------------ water
@@ -380,44 +460,41 @@ static func _water() -> void:
 	water.name = "Water"
 	level.add_child(water)
 	var still := _water_mat(0.0, 1.0)
-	put(water, Terrain.water_disc(Layout.LAKE, Layout.LAKE_R, Terrain.lake_level - 0.03), still, Transform3D.IDENTITY, false)
+	put(water, Terrain.lake_mesh(), still, Transform3D.IDENTITY, false)
 	for i in Layout.PONDS.size():
 		var pd: Array = Layout.PONDS[i]
 		put(water, Terrain.water_disc(pd[0], pd[1], Terrain.pond_levels[i]), still, Transform3D.IDENTITY, false)
-	# The river, up to the lake's shore.
-	var end := Terrain.river_pts.size()
-	for s in Terrain.river_pts.size():
-		if Terrain.river_pts[s].distance_to(Layout.LAKE) < Layout.LAKE_R + 0.5:
-			end = s + 1
-			break
-	put(water, Terrain.water_ribbon(Terrain.river_pts.slice(0, end), Terrain.river_level.slice(0, end), Terrain.river_width.slice(0, end)),
-		_water_mat(1.4, 13.0), Transform3D.IDENTITY, false)
-	# The stream from the lake, up to the edge of the floor, then over it.
+	put(water, Terrain.water_disc(Layout.SPRING, 10.0, Terrain.spring_level), still, Transform3D.IDENTITY, false)
+	# The river, from the spring to the eastern rim, then over it.
 	var pts := PackedVector2Array()
 	var lv := PackedFloat32Array()
 	var wd := PackedFloat32Array()
 	var lip := Vector2.ZERO
 	var lip_dir := Vector2.ZERO
-	var src := Terrain.outflow_pts
+	var lip_w := 12.0
+	var src := Terrain.river_pts
 	for s in src.size():
 		var p := src[s]
-		if p.distance_to(Layout.LAKE) < Layout.LAKE_R + 0.5:
-			continue
 		if p.distance_to(Layout.C) >= Layout.R - 0.5 and s > 0:
 			var a := src[s - 1]
 			var t := _circle_cross(a, p, Layout.C, Layout.R - 0.5)
 			lip = a.lerp(p, t)
 			lip_dir = (p - a).normalized()
+			lip_w = Terrain.river_width[s - 1]
 			pts.append(lip)
-			lv.append(Terrain.lake_level)
-			wd.append(7.0)
+			lv.append(Terrain.river_level[s - 1])
+			wd.append(lip_w)
 			break
 		pts.append(p)
-		lv.append(Terrain.lake_level)
-		wd.append(7.0)
-	put(water, Terrain.water_ribbon(pts, lv, wd), _water_mat(2.2, 12.0), Transform3D.IDENTITY, false)
+		lv.append(Terrain.river_level[s])
+		wd.append(Terrain.river_width[s])
+	put(water, Terrain.water_ribbon(pts, lv, wd), _water_mat(1.6, 14.0), Transform3D.IDENTITY, false)
 	if lip_dir != Vector2.ZERO:
-		_waterfall(water, lip, lip_dir, Terrain.lake_level + 0.02, 11.0)
+		_waterfall(water, lip, lip_dir, lv[lv.size() - 1] + 0.02, lip_w + 2.0)
+	# The falls at the spring: a sheet down the cliff into the pool.
+	var down := (Layout.RIVER[1] - Layout.RIVER[0]).normalized()
+	var top := Layout.SPRING - down * 8.7
+	_falls(water, top, down, Terrain.at(top) + 0.4, Terrain.spring_level, 5.0)
 
 
 ## Where the segment a..b crosses the circle (0..1 along it).
@@ -484,6 +561,56 @@ static func _waterfall(parent: Node3D, lip: Vector2, dir: Vector2, y: float, wid
 	parent.add_child(mist)
 
 
+## A ribbon of water falling down a cliff face into a pool: `top` is the lip
+## (on the cliff top), `dir` points away from the cliff.
+static func _falls(parent: Node3D, top: Vector2, dir: Vector2, y_top: float, y_bottom: float, width: float) -> void:
+	var side := Vector2(-dir.y, dir.x)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rows := 16
+	var drop_total := y_top - y_bottom
+	var prev: Array = []
+	for k in rows + 1:
+		var f := float(k) / rows
+		var drop := f * drop_total
+		var out := sqrt(f) * 2.2 + 0.8
+		var c := top + dir * out
+		var w := width * (1.0 + f * 0.35)
+		var l := Vector3(c.x - side.x * w * 0.5, y_top - drop, c.y - side.y * w * 0.5)
+		var r := Vector3(c.x + side.x * w * 0.5, y_top - drop, c.y + side.y * w * 0.5)
+		if k > 0:
+			for v in [[prev[0], 0.0, prev[2]], [l, 0.0, drop], [prev[1], 1.0, prev[2]], [prev[1], 1.0, prev[2]], [l, 0.0, drop], [r, 1.0, drop]]:
+				st.set_normal(Vector3(dir.x, 0, dir.y))
+				st.set_uv(Vector2(v[1], v[2]))
+				st.add_vertex(v[0])
+		prev = [l, r, drop]
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/waterfall.gdshader")
+	m.set_shader_parameter("noise_tex", noise_tex())
+	put(parent, st.commit(), m, Transform3D.IDENTITY, false)
+	var mist := CPUParticles3D.new()
+	var foot := top + dir * 3.4
+	mist.position = Vector3(foot.x, y_bottom + 0.6, foot.y)
+	mist.amount = 24
+	mist.lifetime = 2.0
+	mist.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	mist.emission_box_extents = Vector3(width * 0.4, 0.3, width * 0.4)
+	mist.direction = Vector3(dir.x, 1.0, dir.y)
+	mist.spread = 40.0
+	mist.initial_velocity_min = 0.6
+	mist.initial_velocity_max = 1.6
+	mist.gravity = Vector3(0, 0.15, 0)
+	mist.scale_amount_min = 1.5
+	mist.scale_amount_max = 3.0
+	var grad := Gradient.new()
+	grad.set_color(0, Color(1, 1, 1, 0.35))
+	grad.set_color(1, Color(1, 1, 1, 0.0))
+	mist.color_ramp = grad
+	mist.mesh = _puff_quad(1.0)
+	mist.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mist)
+
+
 ## A soft round billboard (mist, cloud puffs).
 static func _puff_quad(size: float) -> QuadMesh:
 	var q := QuadMesh.new()
@@ -519,22 +646,22 @@ static func _sky_dressing() -> void:
 	sky.name = "SkyDressing"
 	level.add_child(sky)
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(9000, 9000)
+	plane.size = Vector2(16000, 16000)
 	var sea := ShaderMaterial.new()
 	sea.shader = load("res://shaders/cloud_sea.gdshader")
 	sea.set_shader_parameter("noise_tex", noise_tex())
-	put(sky, plane, sea, Transform3D(Basis.IDENTITY, Vector3(Layout.C.x, -110.0, Layout.C.y)), false)
+	put(sky, plane, sea, Transform3D(Basis.IDENTITY, Vector3(Layout.C.x, -170.0, Layout.C.y)), false)
 	# Soft clouds drifting under the rim, and a halo round the Spire Gate's
 	# upper reaches where it climbs out of sight.
 	var cloud := _cloud_material()
-	for i in 46:
+	for i in 90:
 		var a := vrng.randf() * TAU
-		var r := Layout.R + vrng.randf_range(-40.0, 90.0)
+		var r := Layout.R + vrng.randf_range(-60.0, 160.0)
 		var p := Layout.C + Vector2(cos(a), sin(a)) * r
-		var s := vrng.randf_range(50.0, 110.0)
+		var s := vrng.randf_range(70.0, 160.0)
 		var q := QuadMesh.new()
 		q.size = Vector2(s * 1.6, s * 0.8)
-		put(sky, q, cloud, Transform3D(Basis.IDENTITY, Vector3(p.x, vrng.randf_range(-95.0, -30.0), p.y)), false)
+		put(sky, q, cloud, Transform3D(Basis.IDENTITY, Vector3(p.x, vrng.randf_range(-150.0, -50.0), p.y)), false)
 	for i in 22:
 		var a := vrng.randf() * TAU
 		var p := Layout.TOWER + Vector2(cos(a), sin(a)) * vrng.randf_range(18.0, 44.0)
@@ -568,91 +695,8 @@ static func _cloud_material() -> StandardMaterial3D:
 
 # ------------------------------------------------------------ grass
 
-## Grass blades in 32 m chunks so far chunks drop out (the ground under them
-## is painted the same colour). Blades grow wherever the ground is grass:
-## not on roads, fields, sand, water or steep rock.
+## Grass clumps round the camera, streamed in 16 m chunks (see GrassField).
 static func _grass() -> void:
-	var t0 := Time.get_ticks_msec()
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var w := 0.055
-	var h := 0.42
-	var verts := [Vector3(-w, 0, 0), Vector3(w, 0, 0), Vector3(-w * 0.6, h * 0.55, 0), Vector3(w * 0.6, h * 0.55, 0), Vector3(0, h, 0)]
-	var uvs := [Vector2(0, 1), Vector2(1, 1), Vector2(0, 0.45), Vector2(1, 0.45), Vector2(0.5, 0)]
-	for idx in [0, 2, 1, 1, 2, 3, 2, 4, 3]:
-		st.set_uv(uvs[idx])
-		st.set_normal(Vector3.UP)
-		st.add_vertex(verts[idx])
-	var blade := st.commit()
-	var gm := ShaderMaterial.new()
-	gm.shader = load("res://shaders/grass.gdshader")
-	gm.set_shader_parameter("noise_tex", noise_tex())
-	const GC := 32.0
-	var chunks := {}
-	var g := RandomNumberGenerator.new()
-	g.seed = 99
-	var n := Terrain.N
-	var hs := Terrain.heights
-	var paint := Terrain.paint
-	var wet := Terrain.wet
-	var cell := Terrain.CELL
-	for j in range(1, n - 2):
-		for i in range(1, n - 2):
-			var k := j * n + i
-			if wet[k] == 1 or wet[k + 1] == 1 or wet[k + n] == 1 or wet[k + n + 1] == 1:
-				continue
-			var pc: Color = paint[k]
-			if pc.r > 0.3 or pc.g > 0.3 or pc.b > 0.3 or pc.a > 0.55:
-				continue
-			var x0 := Terrain.ORIGIN.x + i * cell
-			var z0 := Terrain.ORIGIN.y + j * cell
-			var mid := Vector2(x0 + cell * 0.5, z0 + cell * 0.5)
-			if mid.distance_to(Layout.C) > Layout.R - 2.5 or mid.distance_to(Layout.ARENA) < Layout.ARENA_R + 1.0:
-				continue
-			var h00 := hs[k]
-			var h10 := hs[k + 1]
-			var h01 := hs[k + n]
-			var h11 := hs[k + n + 1]
-			var slope := maxf(absf(h10 - h00), absf(h01 - h00))
-			if slope > 1.0 or h00 > 52.0:
-				continue
-			var near := Terrain.road_d[k] < 9.0 or mid.length() < 90.0
-			var count := 6 if near else 4
-			if slope > 0.6:
-				count -= 2
-			var key := Vector2i(floori(mid.x / GC), floori(mid.y / GC))
-			if not chunks.has(key):
-				chunks[key] = []
-			var arr: Array = chunks[key]
-			for b in count:
-				var fx := g.randf()
-				var fz := g.randf()
-				var y := lerpf(lerpf(h00, h10, fx), lerpf(h01, h11, fx), fz)
-				var s := g.randf_range(0.6, 1.1)
-				var basis := Basis(Vector3.UP, g.randf() * TAU).rotated(Vector3(1, 0, 0), g.randf_range(-0.2, 0.2))
-				basis = basis.scaled(Vector3(s, s * g.randf_range(0.75, 1.25), s))
-				arr.append(Transform3D(basis, Vector3(x0 + fx * cell, y, z0 + fz * cell)))
-	var grass := Node3D.new()
-	grass.name = "Grass"
-	level.add_child(grass)
-	var total := 0
-	for key in chunks:
-		var xfs: Array = chunks[key]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = blade
-		mm.instance_count = xfs.size()
-		for i in xfs.size():
-			mm.set_instance_transform(i, xfs[i])
-			var tint := g.randf_range(0.88, 1.1)
-			mm.set_instance_color(i, Color(tint, tint * g.randf_range(0.96, 1.04), tint))
-		total += xfs.size()
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		mmi.material_override = gm
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_end = 100.0
-		mmi.visibility_range_end_margin = 10.0
-		grass.add_child(mmi)
-	print("[Floor] %d grass blades in %d ms" % [total, Time.get_ticks_msec() - t0])
+	var g := GrassField.new()
+	g.name = "Grass"
+	level.add_child(g)

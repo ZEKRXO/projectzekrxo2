@@ -42,6 +42,9 @@ func create_character(char_name: String, look: Dictionary = {}, weapon := "sword
 		"look": GameData.sanitize_look(look if not look.is_empty() else GameData.default_look()),
 		"weapon": weapon, "sigil": "", "parries": 0, "mastery": {},
 		"created": Time.get_datetime_string_from_system()}
+	var kit := GameData.starting_kit(weapon)
+	for k in kit:
+		character[k] = kit[k]
 	save_profile()
 
 
@@ -75,6 +78,49 @@ func record_progress(level: int, xp: int, stat_points: int, stats: Dictionary, s
 	c.sigil = sigil
 	c.parries = parries
 	save_profile()
+
+
+## The bag, purse and weapon in hand, as the server last sent them.
+func record_bag(inv: Array, aur: int, weapon_uid: int) -> void:
+	if character.is_empty():
+		return
+	character.inv = inv.duplicate(true)
+	character.aur = aur
+	character.weapon_uid = weapon_uid
+	save_profile()
+
+
+func record_hotbar(hotbar: Array) -> void:
+	if character.is_empty():
+		return
+	character.hotbar = hotbar.duplicate(true)
+	save_profile()
+
+
+## The saved hotbar, cleaned up (or the default one).
+func load_hotbar(weapon_uid: int) -> Array:
+	var raw: Array = character.get("hotbar", []) if not character.is_empty() else []
+	if raw.is_empty():
+		return GameData.default_hotbar(weapon_uid)
+	return sanitize_hotbar(raw)
+
+
+static func sanitize_hotbar(raw: Array) -> Array:
+	var out: Array = []
+	for i in GameData.HOTBAR_SIZE:
+		var e = raw[i] if i < raw.size() else {}
+		var clean := {}
+		if typeof(e) == TYPE_DICTIONARY:
+			match str(e.get("t", "")):
+				"art":
+					clean = {"t": "art", "i": clampi(int(e.get("i", 0)), 0, 3)}
+				"item":
+					if e.has("u"):
+						clean = {"t": "item", "u": int(e.u)}
+					elif GameData.ITEMS.has(str(e.get("id", ""))):
+						clean = {"t": "item", "id": str(e.id)}
+		out.append(clean)
+	return out
 
 
 ## Permadeath: the character is gone for good. Only the memorial remains.
@@ -160,4 +206,13 @@ func _fix_character(c: Dictionary) -> Dictionary:
 		if GameData.WEAPONS.has(k):
 			c.mastery[k] = int(m[k])
 	c.highest_floor = int(c.get("highest_floor", 1))
+	# Saves from before the bag existed start with the starter kit.
+	if not c.has("inv"):
+		var kit := GameData.starting_kit(c.weapon)
+		for k in kit:
+			c[k] = kit[k]
+	c.inv = GameData.sanitize_inv(c.inv)[0]
+	c.aur = maxi(int(c.get("aur", 0)), 0)
+	c.weapon_uid = int(c.get("weapon_uid", 0))
+	c.hotbar = sanitize_hotbar(c.get("hotbar", []) if typeof(c.get("hotbar")) == TYPE_ARRAY else [])
 	return c

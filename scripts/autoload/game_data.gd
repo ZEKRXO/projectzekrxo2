@@ -30,7 +30,7 @@ const ART_CHARGE_PER_HIT := 0.18        # seconds of charge added to every Art p
 const ART_CHARGE_PER_PARRY := 0.6
 const AGGRESSOR_TIME := 600.0           # 10 minutes
 const COMBAT_TIME := 30.0               # PvP blocks safe-zone protection for 30 s
-const SAFE_ZONE_RADIUS := 60.0        # inside Hearthstead's walls
+const SAFE_ZONE_RADIUS := 102.0       # inside Hearthstead's walls
 const XP_PER_LEVEL := 100               # level n needs n * this
 
 enum Guard { NONE, BLOCK, PARRY }
@@ -522,6 +522,202 @@ const MOBS := {
 	},
 }
 
+## ---------------------------------------------------------------- items
+## Everything a character carries lives in a 24-slot bag; one weapon from it
+## is in hand. The hotbar (8 slots, keys 1-8) holds Arts, weapons (pressing
+## the key draws that weapon) and consumables. All of it drops on death.
+
+const INV_SIZE := 24
+const HOTBAR_SIZE := 8
+const STACK_MAX := 99
+const START_AUR := 25
+
+## Rarity tiers: the same look, better numbers.
+const RARITY := [
+	{"name": "Common", "color": Color(0.86, 0.88, 0.91), "dmg": 1.0, "crit": 0.0, "value": 1.0},
+	{"name": "Uncommon", "color": Color(0.42, 0.9, 0.46), "dmg": 1.08, "crit": 0.0, "value": 2.5},
+	{"name": "Rare", "color": Color(0.36, 0.64, 1.0), "dmg": 1.16, "crit": 0.03, "value": 6.0},
+	{"name": "Epic", "color": Color(0.76, 0.46, 1.0), "dmg": 1.26, "crit": 0.05, "value": 15.0},
+	{"name": "Legendary", "color": Color(1.0, 0.72, 0.24), "dmg": 1.4, "crit": 0.08, "value": 40.0},
+]
+const RARITY_WEIGHTS := [70.0, 22.0, 6.5, 1.3, 0.2]
+
+## kind: "weapon" (one per slot, rolls a rarity), "use" (drink or eat) or
+## "mat" (materials to sell now and craft with later). price = shop price;
+## things sell back for half.
+const ITEMS := {
+	"potion": {"name": "Healing Draught", "kind": "use", "heal": 0.4, "time": 3.0, "price": 30, "icon": "potion",
+		"color": Color(0.95, 0.32, 0.34), "desc": "Restores 40% of your HP over 3 seconds."},
+	"elixir": {"name": "Greater Draught", "kind": "use", "heal": 0.75, "time": 3.0, "price": 90, "icon": "potion",
+		"color": Color(1.0, 0.62, 0.22), "desc": "Restores 75% of your HP over 3 seconds."},
+	"boar_tusk": {"name": "Boar Tusk", "kind": "mat", "price": 10, "icon": "fang", "color": Color(0.96, 0.92, 0.8),
+		"desc": "Curved ivory from a Tusked Boar. Carvers pay well for it."},
+	"boar_hide": {"name": "Boar Hide", "kind": "mat", "price": 8, "icon": "hide", "color": Color(0.58, 0.4, 0.27),
+		"desc": "Thick bristly hide, good for leather."},
+	"wolf_pelt": {"name": "Wolf Pelt", "kind": "mat", "price": 12, "icon": "hide", "color": Color(0.62, 0.62, 0.66),
+		"desc": "A warm grey pelt."},
+	"wolf_fang": {"name": "Wolf Fang", "kind": "mat", "price": 11, "icon": "fang", "color": Color(0.94, 0.94, 0.9),
+		"desc": "A long, sharp canine."},
+	"slime_gel": {"name": "Slime Gel", "kind": "mat", "price": 5, "icon": "gel", "color": Color(0.46, 0.86, 0.42),
+		"desc": "Sticky green gel. Alchemists use it in draughts."},
+	"thorn_spine": {"name": "Thorn Spine", "kind": "mat", "price": 12, "icon": "spine", "color": Color(0.56, 0.78, 0.32),
+		"desc": "A barbed spine from a Thornback Slime."},
+	"spore_cap": {"name": "Spore Cap", "kind": "mat", "price": 9, "icon": "cap", "color": Color(0.88, 0.36, 0.3),
+		"desc": "A Sporecap's crown. Do not breathe in."},
+	"hollow_crystal": {"name": "Hollow Crystal", "kind": "mat", "price": 150, "icon": "crystal", "color": Color(0.38, 1.0, 0.9),
+		"desc": "A shard of the Warden's antlers, still humming."},
+	"sword": {"name": "Iron Sword", "kind": "weapon", "weapon": "sword", "price": 140, "icon": "sword"},
+	"dagger": {"name": "Iron Dagger", "kind": "weapon", "weapon": "dagger", "price": 120, "icon": "dagger"},
+	"greatsword": {"name": "Iron Greatsword", "kind": "weapon", "weapon": "greatsword", "price": 180, "icon": "greatsword"},
+	"bow": {"name": "Hunting Bow", "kind": "weapon", "weapon": "bow", "price": 150, "icon": "bow"},
+	"staff": {"name": "Apprentice Staff", "kind": "weapon", "weapon": "staff", "price": 160, "icon": "staff"},
+}
+
+## What monsters drop: Aur range, [item, chance, min, max] rolls, the chance
+## of a weapon and how lucky its rarity roll is (1 = normal odds).
+const LOOT := {
+	"boar": {"aur": [3, 8], "items": [["boar_tusk", 0.6, 1, 2], ["boar_hide", 0.5, 1, 1], ["potion", 0.07, 1, 1]], "weapon": 0.04},
+	"wolf": {"aur": [4, 10], "items": [["wolf_pelt", 0.55, 1, 1], ["wolf_fang", 0.5, 1, 2], ["potion", 0.08, 1, 1]], "weapon": 0.05},
+	"slime": {"aur": [2, 5], "items": [["slime_gel", 0.75, 1, 3], ["potion", 0.05, 1, 1]], "weapon": 0.02},
+	"thorn_slime": {"aur": [4, 9], "items": [["slime_gel", 0.6, 1, 2], ["thorn_spine", 0.55, 1, 2], ["potion", 0.07, 1, 1]],
+		"weapon": 0.04},
+	"sporecap": {"aur": [3, 7], "items": [["spore_cap", 0.65, 1, 2], ["potion", 0.08, 1, 1]], "weapon": 0.03},
+	"warden": {"aur": [260, 420], "items": [["hollow_crystal", 1.0, 2, 4], ["elixir", 1.0, 2, 3], ["potion", 1.0, 3, 5]],
+		"weapon": 1.0, "weapon_rolls": 2, "luck": 3.0},
+}
+## Monsters in the boss dungeon drop more, and better.
+const DUNGEON_LOOT_MULT := 1.6
+const DUNGEON_LUCK := 1.6
+
+## The Provisioner's stall in Hearthstead's market.
+const SHOP_STOCK := ["potion", "elixir", "sword", "dagger", "greatsword", "bow", "staff"]
+const SHOP_RANGE := 4.5
+
+
+func item_def(id: String) -> Dictionary:
+	return ITEMS.get(id, {})
+
+
+func is_weapon_item(id: String) -> bool:
+	return str(item_def(id).get("kind", "")) == "weapon"
+
+
+func item_name(it: Dictionary) -> String:
+	var d := item_def(str(it.get("id", "")))
+	if d.is_empty():
+		return "?"
+	if d.kind == "weapon":
+		var r := clampi(int(it.get("r", 0)), 0, RARITY.size() - 1)
+		return d.name if r == 0 else "%s %s" % [RARITY[r].name, d.name]
+	return d.name
+
+
+func rarity_color(it: Dictionary) -> Color:
+	if is_weapon_item(str(it.get("id", ""))):
+		return RARITY[clampi(int(it.get("r", 0)), 0, RARITY.size() - 1)].color
+	return Color(0.9, 0.92, 0.95)
+
+
+## What the Provisioner pays for one of these.
+func sell_price(it: Dictionary) -> int:
+	var d := item_def(str(it.get("id", "")))
+	if d.is_empty():
+		return 0
+	var v := float(d.price) * 0.5
+	if d.kind == "weapon":
+		v *= float(RARITY[clampi(int(it.get("r", 0)), 0, RARITY.size() - 1)].value)
+	return maxi(int(round(v)), 1)
+
+
+## A weapon rarity, 0..4; luck > 1 shifts the odds toward the rare end.
+func roll_rarity(rng: RandomNumberGenerator, luck := 1.0) -> int:
+	var w: Array = []
+	var total := 0.0
+	for i in RARITY_WEIGHTS.size():
+		var x: float = RARITY_WEIGHTS[i] * pow(luck, i)
+		w.append(x)
+		total += x
+	var r := rng.randf() * total
+	for i in w.size():
+		r -= w[i]
+		if r <= 0.0:
+			return i
+	return 0
+
+
+## Roll a monster's drop: {"aur": int, "items": [{"id", "n", "r"}...]}.
+func roll_loot(mob_kind: String, rng: RandomNumberGenerator, dungeon := false) -> Dictionary:
+	var t: Dictionary = LOOT.get(mob_kind, {})
+	var out := {"aur": 0, "items": []}
+	if t.is_empty():
+		return out
+	var mult := DUNGEON_LOOT_MULT if dungeon else 1.0
+	var a: Array = t.aur
+	out.aur = int(round(rng.randi_range(int(a[0]), int(a[1])) * mult))
+	for roll: Array in t.items:
+		if rng.randf() < minf(float(roll[1]) * mult, 1.0):
+			out.items.append({"id": roll[0], "n": rng.randi_range(int(roll[2]), int(roll[3])), "r": 0})
+	var luck := float(t.get("luck", 1.0)) * (DUNGEON_LUCK if dungeon else 1.0)
+	for i in int(t.get("weapon_rolls", 1)):
+		if rng.randf() < minf(float(t.get("weapon", 0.0)) * mult, 1.0):
+			out.items.append({"id": WEAPON_ORDER[rng.randi() % WEAPON_ORDER.size()], "n": 1, "r": roll_rarity(rng, luck)})
+	return out
+
+
+## A new character's bag: the chosen weapon, three draughts. Hotbar: the four
+## Arts, the weapon and the draughts.
+func starting_kit(weapon_kind: String) -> Dictionary:
+	var inv: Array = []
+	inv.resize(INV_SIZE)
+	for i in INV_SIZE:
+		inv[i] = {}
+	inv[0] = {"id": weapon_kind, "n": 1, "r": 0, "u": 1}
+	inv[1] = {"id": "potion", "n": 3, "r": 0, "u": 2}
+	return {"inv": inv, "aur": START_AUR, "weapon_uid": 1, "hotbar": default_hotbar(1)}
+
+
+func default_hotbar(weapon_uid: int) -> Array:
+	return [{"t": "art", "i": 0}, {"t": "art", "i": 1}, {"t": "art", "i": 2}, {"t": "art", "i": 3},
+		{"t": "item", "u": weapon_uid}, {"t": "item", "id": "potion"}, {}, {}]
+
+
+## Clean up a bag from a save or the network: known items only, sane
+## counts, unique ids. Returns [inv, next_uid].
+func sanitize_inv(raw: Variant) -> Array:
+	var inv: Array = []
+	inv.resize(INV_SIZE)
+	var used := {}
+	var next := 1
+	var src: Array = raw if typeof(raw) == TYPE_ARRAY else []
+	for i in INV_SIZE:
+		inv[i] = {}
+		if i >= src.size() or typeof(src[i]) != TYPE_DICTIONARY:
+			continue
+		var e: Dictionary = src[i]
+		var id := str(e.get("id", ""))
+		if not ITEMS.has(id):
+			continue
+		var weapon := is_weapon_item(id)
+		var n := 1 if weapon else clampi(int(e.get("n", 1)), 1, STACK_MAX)
+		var r := clampi(int(e.get("r", 0)), 0, RARITY.size() - 1) if weapon else 0
+		var u := int(e.get("u", 0))
+		inv[i] = {"id": id, "n": n, "r": r, "u": u}
+		if u > 0 and not used.has(u):
+			used[u] = true
+			next = maxi(next, u + 1)
+	# Give fresh ids to items without one or sharing one.
+	var seen := {}
+	for i in INV_SIZE:
+		var e: Dictionary = inv[i]
+		if e.is_empty():
+			continue
+		if int(e.u) <= 0 or seen.has(int(e.u)):
+			e.u = next
+			next += 1
+		seen[int(e.u)] = true
+	return [inv, next]
+
+
 const PALETTES := {
 	"player_a": {"skin": Color(1.0, 0.86, 0.76), "hair": Color(0.18, 0.16, 0.22), "coat": Color(0.16, 0.2, 0.32),
 		"trim": Color(0.92, 0.94, 0.97), "pants": Color(0.12, 0.12, 0.16), "boots": Color(0.32, 0.22, 0.16),
@@ -612,10 +808,11 @@ func _setup_input() -> void:
 	_key("block", [KEY_F])
 	_key("sprint", [KEY_SHIFT])
 	_key("walk", [KEY_CTRL])
-	_key("art_1", [KEY_1])
-	_key("art_2", [KEY_2])
-	_key("art_3", [KEY_3])
-	_key("art_4", [KEY_4])
+	var hot_keys := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8]
+	for i in HOTBAR_SIZE:
+		_key("hot_%d" % (i + 1), [hot_keys[i]])
+	_key("interact", [KEY_E])
+	_key("inventory", [KEY_I])
 	_key("lock_on", [KEY_Q])
 	_key("lens", [KEY_TAB])
 	_key("release_mouse", [KEY_ESCAPE])
@@ -629,10 +826,12 @@ func _setup_input() -> void:
 	_joy_button("lock_on", JOY_BUTTON_RIGHT_STICK)
 	_joy_button("lens", JOY_BUTTON_START)
 	_joy_button("sprint", JOY_BUTTON_LEFT_STICK)
-	_joy_button("art_1", JOY_BUTTON_DPAD_UP)
-	_joy_button("art_2", JOY_BUTTON_DPAD_RIGHT)
-	_joy_button("art_3", JOY_BUTTON_DPAD_DOWN)
-	_joy_button("art_4", JOY_BUTTON_DPAD_LEFT)
+	_joy_button("hot_1", JOY_BUTTON_DPAD_UP)
+	_joy_button("hot_2", JOY_BUTTON_DPAD_RIGHT)
+	_joy_button("hot_3", JOY_BUTTON_DPAD_DOWN)
+	_joy_button("hot_4", JOY_BUTTON_DPAD_LEFT)
+	_joy_button("interact", JOY_BUTTON_RIGHT_SHOULDER)
+	_joy_button("inventory", JOY_BUTTON_BACK)
 	_joy_axis("block", JOY_AXIS_TRIGGER_LEFT, 1.0)
 	_joy_button("block", JOY_BUTTON_LEFT_SHOULDER)
 	_joy_axis("move_forward", JOY_AXIS_LEFT_Y, -1.0)

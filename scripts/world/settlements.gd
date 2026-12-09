@@ -1,15 +1,16 @@
 class_name Settlements
 ## Everything built by hand on Floor 1: Hearthstead (curtain wall with four
-## gatehouses, two rings of houses round the market plaza and its Waystone,
-## lamps along the avenues), the villages of Millbrook, Fernhill and
-## Pinehollow with their fields, wells and a windmill, stone bridges where
-## the roads cross the Silverrun, the old ruins, the Spire Gate with the
-## Hollow Warden's arena at its foot, the overlook pavilion and the pylons
-## round the rim. Placement uses WorldBuilder.rng (seeded), so the server
-## and every client build the same solid world.
+## gatehouses and wall towers, four rings of houses round the market plaza
+## and its Waystone, lamps along the avenues), Greywatch Keep on its mound,
+## the lake town of Merewick with its jetty, the villages of Millbrook,
+## Fernhill, Pinehollow, Ashford and Hunter's Rest with their fields, wells
+## and windmills, stone bridges wherever a road crosses the Silverrun, the
+## Elder Watch ruins, the Spire Gate, the hidden cave behind the falls at
+## the river's spring, the overlook pavilion and the pylons round the rim.
+## Placement uses WorldBuilder.rng (seeded), so the server and every client
+## build the same solid world.
 
 
-const WHEAT_FIELDS := [0, 3]
 
 const GATE_HALF := 4.0              # half the gateway's width
 const GATE_TOWER_R := 3.4
@@ -22,14 +23,22 @@ const TOWN_STYLES := [["red", "cream"], ["slate", "cream"], ["red", "honey"], ["
 	["plum", "sky"], ["slate", "honey"], ["red", "sky"], ["umber", "rose"]]
 
 
+static var spire_door: Node3D            # the sealed door (hidden once Floor 1 is cleared)
+static var spire_portal: Node3D          # the open way up (shown once cleared)
+static var spire_gate_pos := Vector3.ZERO  # in front of the Spire's great gate
+static var dungeon_door := Vector3.ZERO  # the hidden way into the boss dungeon
+static var dungeon_face := Vector2.ZERO  # which way the cave mouth looks
+
+
 static func build() -> void:
 	_town()
+	_castle()
 	_villages()
 	_fields()
 	_bridges()
 	_ruins()
 	_spire_gate()
-	_arena()
+	_spring_cave()
 	_overlook()
 	_pylons()
 	for camp in Layout.CAMPS:
@@ -96,8 +105,9 @@ static func _cached(key: String, m: Mesh) -> Mesh:
 
 
 ## Houses along an arc round the town centre, fronts on radius `r_front`
-## facing the centre, between angles a0 and a1 (clear of the avenues).
-static func _house_arc(r_front: float, a0: float, a1: float, pool: Array, forced: Array) -> void:
+## facing the centre (or outward), between angles a0 and a1 (clear of the
+## avenues).
+static func _house_arc(r_front: float, a0: float, a1: float, pool: Array, forced: Array, outward := false) -> void:
 	var clear := Layout.AVENUE_HW + 1.7
 	var s := r_front * a0 + clear
 	var s_end := r_front * a1 - clear
@@ -113,9 +123,9 @@ static func _house_arc(r_front: float, a0: float, a1: float, pool: Array, forced
 				break
 		var a := (s + fp.x * 0.5) / r_front
 		var dir := Vector2(cos(a), sin(a))
-		var c := Layout.TOWN + dir * (r_front + fp.y * 0.5)
+		var c := Layout.TOWN + dir * (r_front + fp.y * 0.5 * (-1.0 if outward else 1.0))
 		var style: Array = TOWN_STYLES[WorldBuilder.rng.randi() % TOWN_STYLES.size()]
-		house(type, c, atan2(-dir.x, -dir.y), style[0], style[1])
+		house(type, c, atan2(dir.x, dir.y) if outward else atan2(-dir.x, -dir.y), style[0], style[1])
 		s += fp.x + WorldBuilder.rng.randf_range(1.3, 2.8)
 
 
@@ -130,12 +140,15 @@ static func _town() -> void:
 	_waystone(town, Vector3(Layout.TOWN.x, y, Layout.TOWN.y))
 	_town_wall(town, y)
 	var inner := ["townhouse", "house", "townhouse", "manor", "house"]
+	var mid := ["house", "townhouse", "manor", "house", "longhouse", "townhouse"]
 	var outer := ["house", "cottage", "townhouse", "longhouse", "house", "manor", "cottage"]
-	var specials := {3: ["hall"], 1: ["manor"]}
+	var specials := {3: ["hall"], 1: ["manor"], 0: ["hall"]}
 	for q in 4:
 		var a0 := q * PI * 0.5
 		_house_arc(Layout.PLAZA_R + 4.5, a0, a0 + PI * 0.5, inner, specials.get(q, []))
-		_house_arc(Layout.RING_R + Layout.RING_HW + 1.6, a0, a0 + PI * 0.5, outer, [])
+		_house_arc(Layout.RING_R + Layout.RING_HW + 1.6, a0, a0 + PI * 0.5, mid, [])
+		_house_arc(Layout.RING2_R - Layout.RING2_HW - 1.6, a0, a0 + PI * 0.5, mid, [], true)
+		_house_arc(Layout.RING2_R + Layout.RING2_HW + 1.6, a0, a0 + PI * 0.5, outer, [])
 	_market(y)
 	_town_lamps(y)
 	_town_trees()
@@ -182,9 +195,10 @@ static func _town_wall(town: Node3D, y: float) -> void:
 			var seg := (a1 - a0) * r / n + 0.3
 			WorldBuilder.solid_box(Vector3(2.4, WALL_H + 3.0, seg), Transform3D(Basis(Vector3.UP, -t),
 				Vector3(Layout.TOWN.x + cos(t) * r, y + WALL_H * 0.5 + 0.5, Layout.TOWN.y + sin(t) * r)))
-		# A smaller tower halfway between two gates.
-		var mid := (a0 + a1) * 0.5
-		_tower(town, Vector3(Layout.TOWN.x + cos(mid) * r, y, Layout.TOWN.y + sin(mid) * r), 2.9, 10.0, brick)
+		# Smaller towers along the wall between two gates.
+		for k in 3:
+			var mid := lerpf(a0, a1, (k + 1) / 4.0)
+			_tower(town, Vector3(Layout.TOWN.x + cos(mid) * r, y, Layout.TOWN.y + sin(mid) * r), 2.9, 10.0, brick)
 	for g in 4:
 		var ga: float = gates[g]
 		var dir := Vector2(cos(ga), sin(ga))
@@ -195,7 +209,7 @@ static func _town_wall(town: Node3D, y: float) -> void:
 		var gate_xf := Transform3D(Basis(Vector3.UP, atan2(dir.x, dir.y)), Vector3(Layout.TOWN.x + dir.x * r, y, Layout.TOWN.y + dir.y * r))
 		Geo.arch_block(st, gate_xf, tower_off * 2.0, WALL_H + 2.6, 3.2, GATE_HALF * 2.0, 4.8)
 		if WorldBuilder.visual:
-			_gate_dressing(town, gate_xf, g == 3)
+			_gate_dressing(town, gate_xf, g == 2 or g == 3)
 	WorldBuilder.put(town, st.commit(), brick, Transform3D.IDENTITY)
 
 
@@ -251,7 +265,7 @@ static func _market(y: float) -> void:
 	for i in 8:
 		var a := PI * 0.125 + i * PI * 0.25
 		var dir := Vector2(cos(a), sin(a))
-		var c := Layout.TOWN + dir * 11.6
+		var c := Layout.TOWN + dir * 14.0
 		var rot := atan2(-dir.x, -dir.y)
 		WorldBuilder.solid_box(Vector3(2.75, 1.0, 1.25), Transform3D(Basis(Vector3.UP, rot), Vector3(c.x, y + 0.5, c.y)))
 		if not WorldBuilder.visual:
@@ -278,8 +292,8 @@ static func _town_lamps(y: float) -> void:
 		var dir := Vector2(cos(a), sin(a))
 		var lat := Vector2(-dir.y, dir.x)
 		var d := Layout.PLAZA_R + 3.0
-		while d < Layout.TOWN_WALL - 5.0:
-			if absf(d - Layout.RING_R) > Layout.RING_HW + 1.0:
+		while d < Layout.TOWN_WALL - 9.0:
+			if absf(d - Layout.RING_R) > Layout.RING_HW + 1.0 and absf(d - Layout.RING2_R) > Layout.RING2_HW + 1.0:
 				for sd: float in [-1.0, 1.0]:
 					spots.append([Layout.TOWN + dir * d + lat * (Layout.AVENUE_HW + 0.6) * sd, -sd * lat])
 			d += 10.5
@@ -298,14 +312,16 @@ static func _town_lamps(y: float) -> void:
 
 
 static func _town_trees() -> void:
+	var bands := [[Layout.PLAZA_R + 12.0, Layout.RING_R - Layout.RING_HW - 1.5],
+		[Layout.RING_R + Layout.RING_HW + 10.0, Layout.RING2_R - Layout.RING2_HW - 10.0],
+		[Layout.RING2_R + Layout.RING2_HW + 10.0, Layout.TOWN_WALL - 9.0]]
 	var placed := 0
-	for tries in 260:
-		if placed >= 34:
+	for tries in 600:
+		if placed >= 70:
 			break
 		var a := WorldBuilder.rng.randf() * TAU
-		var band := WorldBuilder.rng.randf() < 0.5
-		var r := WorldBuilder.rng.randf_range(Layout.PLAZA_R + 11.5, Layout.RING_R - Layout.RING_HW - 1.5) if band \
-			else WorldBuilder.rng.randf_range(Layout.RING_R + Layout.RING_HW + 10.5, Layout.TOWN_WALL - 3.0)
+		var band: Array = bands[WorldBuilder.rng.randi() % bands.size()]
+		var r := WorldBuilder.rng.randf_range(band[0], band[1])
 		var p := Layout.TOWN + Vector2(cos(a), sin(a)) * r
 		var pc := Terrain.paint_at(p.x, p.y)
 		if pc.g > 0.05 or not WorldBuilder.is_free(p, 2.4):
@@ -316,18 +332,123 @@ static func _town_trees() -> void:
 		placed += 1
 
 
+# ------------------------------------------------------------ Greywatch Keep
+
+## The Keep on its mound in the middle of the floor: a ring of curtain wall
+## with round towers and two gatehouses (south-east to the city, north-west
+## to the north road), a paved yard, and the great square keep.
+static func _castle() -> void:
+	var c := Layout.CASTLE
+	var y := Terrain.pad_levels[Layout.PAD_CASTLE]
+	var r := Layout.CASTLE_R
+	var castle := Node3D.new()
+	castle.name = "GreywatchKeep"
+	WorldBuilder.level.add_child(castle)
+	var brick := WorldBuilder.stone("T_Brick_BaseColor", Color(0.74, 0.74, 0.76), 0.42)
+	var dark := WorldBuilder.stone("T_UnevenBrick_BaseColor", Color(0.66, 0.66, 0.7), 0.5)
+	var gates: Array[float] = [atan2(-86.0 - c.y, -226.0 - c.x), atan2(-140.0 - c.y, -290.0 - c.x)]
+	var half := 3.6
+	var tower_off := half + 3.0 + 0.3
+	var da := asin(tower_off / r)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var g0 := gates[0]
+	var g1 := gates[1]
+	if g1 < g0:
+		g1 += TAU
+	var arcs := [[g0 + da, g1 - da], [g1 + da, g0 + TAU - da]]
+	for arc: Array in arcs:
+		var a0: float = arc[0]
+		var a1: float = arc[1]
+		Geo.ring_wall(st, Vector3(c.x, 0, c.y), r, a0, a1, 3.0, y - 2.0, y + 9.0)
+		var n := int(ceil((a1 - a0) * r / 4.0))
+		for i in n:
+			var t := a0 + (a1 - a0) * (i + 0.5) / n
+			var seg := (a1 - a0) * r / n + 0.3
+			WorldBuilder.solid_box(Vector3(3.0, 13.0, seg), Transform3D(Basis(Vector3.UP, -t),
+				Vector3(c.x + cos(t) * r, y + 4.5, c.y + sin(t) * r)))
+		for k in 3:
+			var t := lerpf(a0, a1, (k + 1) / 4.0)
+			_tower(castle, Vector3(c.x + cos(t) * r, y, c.y + sin(t) * r), 3.6, 14.0, brick)
+	for ga in gates:
+		var dir := Vector2(cos(ga), sin(ga))
+		var lat := Vector2(-dir.y, dir.x)
+		for sd: float in [-1.0, 1.0]:
+			var p := c + dir * r + lat * tower_off * sd
+			_tower(castle, Vector3(p.x, y, p.y), 3.0, 15.0, brick)
+		var gate_xf := Transform3D(Basis(Vector3.UP, atan2(dir.x, dir.y)), Vector3(c.x + dir.x * r, y, c.y + dir.y * r))
+		Geo.arch_block(st, gate_xf, tower_off * 2.0, 12.0, 3.6, half * 2.0, 5.4)
+	WorldBuilder.put(castle, st.commit(), brick, Transform3D.IDENTITY)
+	# The keep: a great square tower with a corner turret, crenellated.
+	var kc := c + Vector2(-4.0, -3.0)
+	var keep_h := 26.0
+	WorldBuilder.solid_box(Vector3(17.0, keep_h + 2.0, 17.0), Transform3D(Basis.IDENTITY, Vector3(kc.x, y + keep_h * 0.5, kc.y)))
+	WorldBuilder.occupy(kc, 13.0)
+	WorldBuilder.occupy(c, r + 4.0)
+	if WorldBuilder.visual:
+		var ks := SurfaceTool.new()
+		ks.begin(Mesh.PRIMITIVE_TRIANGLES)
+		Geo.box(ks, Transform3D(Basis.IDENTITY, Vector3(kc.x, y + keep_h * 0.5 - 1.0, kc.y)), Vector3(17.0, keep_h + 2.0, 17.0))
+		Geo.box(ks, Transform3D(Basis.IDENTITY, Vector3(kc.x, y + 1.0, kc.y)), Vector3(18.6, 3.0, 18.6))
+		Geo.box(ks, Transform3D(Basis.IDENTITY, Vector3(kc.x, y + keep_h + 0.4, kc.y)), Vector3(18.0, 0.8, 18.0))
+		for k in 24:
+			var side := k / 6
+			var f := (k % 6) / 5.0 - 0.5
+			var off := [Vector2(f * 16.0, -8.6), Vector2(8.6, f * 16.0), Vector2(-f * 16.0, 8.6), Vector2(-8.6, -f * 16.0)][side] as Vector2
+			Geo.box(ks, Transform3D(Basis.IDENTITY, Vector3(kc.x + off.x, y + keep_h + 1.5, kc.y + off.y)), Vector3(1.4, 1.6, 1.4))
+		# Arrow slits.
+		WorldBuilder.put(castle, ks.commit(), dark, Transform3D.IDENTITY)
+		var slit := WorldBuilder.glow(Color(0.08, 0.07, 0.09), 0.0)
+		for side in 4:
+			var a := side * PI * 0.5
+			for row in 3:
+				for col in 3:
+					var lx := (col - 1) * 5.0
+					var p := kc + Vector2(cos(a), sin(a)) * 8.53 + Vector2(-sin(a), cos(a)) * lx
+					WorldBuilder.add(WorldBuilder.with_mat(Mats.box(Vector3(0.12, 2.0, 0.6)), slit),
+						WorldBuilder.xf(Vector3(p.x, y + 8.0 + row * 6.0, p.y), -a), 500.0, false)
+		var turret := kc + Vector2(8.0, -8.0)
+		_tower(castle, Vector3(turret.x, y, turret.y), 3.2, keep_h + 7.0, dark)
+		# Banners on the gatehouses.
+		var cloth := Mats.prop(Color(0.28, 0.3, 0.36))
+		var gold := Mats.prop(Color(0.85, 0.7, 0.35))
+		for ga in gates:
+			var dir := Vector2(cos(ga), sin(ga))
+			var gx := Transform3D(Basis(Vector3.UP, atan2(dir.x, dir.y)), Vector3(c.x + dir.x * (r + 1.9), y, c.y + dir.y * (r + 1.9)))
+			for sx: float in [-1.0, 1.0]:
+				var bp := gx * Vector3(sx * (half + 1.7), 9.0, 0.0)
+				WorldBuilder.add(WorldBuilder.with_mat(Mats.box(Vector3(1.6, 4.4, 0.06)), cloth), Transform3D(gx.basis, bp))
+				WorldBuilder.add(WorldBuilder.with_mat(Mats.box(Vector3(1.7, 0.22, 0.1)), gold), Transform3D(gx.basis, bp + Vector3(0, 2.15, 0)))
+	# Barracks and a well in the yard.
+	var yard := [[c + Vector2(14.0, 10.0), 0.9], [c + Vector2(-16.0, 12.0), -0.7]]
+	for b: Array in yard:
+		var p: Vector2 = b[0]
+		house("longhouse", p, float(b[1]), "slate", "cream")
+	_well(c + Vector2(10.0, -12.0))
+
+
 # ------------------------------------------------------------ villages
 
 static func _villages() -> void:
-	_village(Layout.MILLBROOK, 25.0, 8, ["cottage", "house", "longhouse", "cottage", "house"],
+	_village(Layout.MILLBROOK, 27.0, 10, ["cottage", "house", "longhouse", "cottage", "house"],
 		[["red", "cream"], ["umber", "honey"], ["moss", "cream"], ["red", "honey"]])
-	_village(Layout.FERNHILL, 31.0, 11, ["cottage", "house", "longhouse", "house", "manor", "cottage"],
+	_village(Layout.FERNHILL, 33.0, 12, ["cottage", "house", "longhouse", "house", "manor", "cottage"],
 		[["red", "honey"], ["umber", "cream"], ["red", "cream"], ["slate", "honey"], ["plum", "cream"]])
-	_village(Layout.PINEHOLLOW, 19.0, 5, ["cottage", "longhouse", "cottage"],
+	_village(Layout.PINEHOLLOW, 22.0, 7, ["cottage", "longhouse", "cottage"],
 		[["moss", "cream"], ["umber", "cream"], ["slate", "cream"]])
+	_village(Layout.ASHFORD, 23.0, 8, ["cottage", "house", "longhouse", "cottage"],
+		[["red", "cream"], ["umber", "rose"], ["moss", "honey"]])
+	_village(Layout.MEREWICK, 34.0, 15, ["house", "cottage", "townhouse", "longhouse", "house", "manor"],
+		[["slate", "cream"], ["slate", "sky"], ["red", "cream"], ["umber", "honey"], ["slate", "honey"]])
+	_village(Layout.HUNTERS_REST, 14.0, 4, ["cottage", "longhouse"], [["moss", "cream"], ["umber", "cream"]])
 	_windmill(_free_spot(Layout.FERNHILL + Vector2(14, -40), 18.0, 5.0))
+	_windmill(_free_spot(Layout.ASHFORD + Vector2(-22, 26), 18.0, 5.0))
 	_well(Layout.MILLBROOK)
 	_well(Layout.FERNHILL)
+	_well(Layout.MEREWICK)
+	_well(Layout.ASHFORD)
+	_jetty(Layout.MEREWICK)
+
 
 
 static func _road_points_near(c: Vector2, r: float) -> PackedVector2Array:
@@ -399,6 +520,36 @@ static func _village(c: Vector2, radius: float, count: int, pool: Array, styles:
 		var style: Array = styles[WorldBuilder.rng.randi() % styles.size()]
 		house(type, p, rot, style[0], style[1])
 		placed += 1
+
+
+## Merewick's jetty: planks on posts from the shore out over Mirror Lake.
+static func _jetty(town: Vector2) -> void:
+	var dir := (Layout.LAKE - town).normalized()
+	var shore := town
+	for k in 200:
+		shore = town + dir * k
+		if Terrain.is_wet(shore.x, shore.y):
+			break
+	var a := shore - dir * 4.0
+	var b := shore + dir * 18.0
+	var y := Terrain.lake_level + 0.7
+	var mid := (a + b) * 0.5
+	var rot := atan2(dir.x, dir.y)
+	var length := a.distance_to(b)
+	WorldBuilder.solid_box(Vector3(2.6, 0.3, length), Transform3D(Basis(Vector3.UP, rot), Vector3(mid.x, y, mid.y)))
+	WorldBuilder.occupy(mid, length * 0.5)
+	if not WorldBuilder.visual:
+		return
+	var wood := WorldBuilder.stone("T_WoodTrim_BaseColor", Color(0.72, 0.62, 0.52), 0.8)
+	var plank_n := int(length / 0.62)
+	for k in plank_n:
+		var p := a + dir * (k + 0.5) * (length / plank_n)
+		WorldBuilder.add(WorldBuilder.with_mat(Mats.box(Vector3(2.6, 0.12, 0.56)), wood), WorldBuilder.xf(Vector3(p.x, y + 0.09, p.y), rot + WorldBuilder.vrng.randf_range(-0.02, 0.02)), 220.0)
+	for k in int(length / 3.0) + 1:
+		var p := a + dir * k * 3.0
+		for sd: float in [-1.0, 1.0]:
+			var q := p + Vector2(-dir.y, dir.x) * 1.15 * sd
+			WorldBuilder.add(WorldBuilder.with_mat(Mats.cylinder(0.13, 0.15, 3.2, 8), wood), WorldBuilder.xf(Vector3(q.x, y - 1.4, q.y)), 220.0)
 
 
 ## The nearest free spot to `want` within `search` metres.
@@ -481,7 +632,7 @@ static func _fields() -> void:
 		var size: Vector2 = f[1]
 		var ang := deg_to_rad(f[2])
 		_field_fence(c, size, ang)
-		if WorldBuilder.visual and WHEAT_FIELDS.has(i):
+		if WorldBuilder.visual and int(f[3]) == 0:
 			_wheat(c, size, ang)
 
 
@@ -543,8 +694,8 @@ static func _wheat(c: Vector2, size: Vector2, ang: float) -> void:
 # ------------------------------------------------------------ bridges
 
 static func _bridges() -> void:
-	for b in Layout.BRIDGES:
-		_bridge(b)
+	for b: Array in Terrain.bridges:
+		_bridge(b[0])
 
 
 static func _bridge(at: Vector2) -> void:
@@ -604,7 +755,7 @@ static func _bridge(at: Vector2) -> void:
 
 static func _ruins() -> void:
 	var c := Layout.RUINS
-	var y := Terrain.pad_levels[6]
+	var y := Terrain.pad_levels[7]
 	var stone := WorldBuilder.stone("T_UnevenBrick_BaseColor", Color(0.84, 0.84, 0.82), 0.5)
 	var pillar := WorldBuilder.with_mat(Parts.get_mesh("pillar"), stone) if WorldBuilder.visual else null
 	# A broken ring of pillars round an old dais.
@@ -667,17 +818,18 @@ static func _ruins() -> void:
 
 static func _spire_gate() -> void:
 	var c := Layout.TOWER
-	var y := Terrain.pad_levels[5]
+	var y := Terrain.pad_levels[6]
 	var base := Vector3(c.x, y, c.y)
 	WorldBuilder.solid_cyl(Layout.TOWER_R + 0.5, 220.0, base - Vector3(0, 2, 0))
 	WorldBuilder.solid_cyl(Layout.TOWER_R + 4.5, 1.6, base - Vector3(0, 0.6, 0))
 	WorldBuilder.occupy(c, Layout.TOWER_R + 10.0)
-	var face := (Layout.ARENA - c).normalized()
+	var face := (Vector2(-638, -470) - c).normalized()     # toward the road up from the crossing
 	var face_rot := atan2(face.x, face.y)
 	var gate_c := c + face * (Layout.TOWER_R - 0.5)
 	var gate_xf := Transform3D(Basis(Vector3.UP, face_rot), Vector3(gate_c.x, y, gate_c.y))
 	for sx: float in [-1.0, 1.0]:
 		WorldBuilder.solid_box(Vector3(4.0, 26.0, 9.0), gate_xf * Transform3D(Basis.IDENTITY, Vector3(sx * 7.0, 13.0, 0)))
+	spire_gate_pos = gate_xf * Vector3(0, 0, 3.0)
 	if not WorldBuilder.visual:
 		return
 	var tower := Node3D.new()
@@ -713,18 +865,35 @@ static func _spire_gate() -> void:
 				var rr := lerpf(float(s[0]), float(s[1]), (wy - (yy - float(s[2]))) / float(s[2])) + 0.05
 				WorldBuilder.add(WorldBuilder.with_mat(Mats.box(Vector3(0.7, 3.2, 0.3)), rune), Transform3D(Basis(Vector3.UP, -a + PI * 0.5),
 					Vector3(c.x + cos(a) * rr, wy, c.y + sin(a) * rr)), 0.0, false)
-	# The great gate: an arch facing the arena, sealed by a door seamed with light.
+	# The great gate: an arch facing the road, sealed by a door seamed with
+	# light until the floor's boss falls; then the door is gone and the way
+	# up glows.
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	Geo.arch_block(st, gate_xf, 18.0, 25.0, 9.0, 10.0, 11.0)
 	WorldBuilder.put(tower, st.commit(), pale, Transform3D.IDENTITY)
 	var door := Mats.toon(Color(0.2, 0.22, 0.3), false, 0.0, Color(0.03, 0.06, 0.08), 0.1)
 	var door_xf := gate_xf * Transform3D(Basis.IDENTITY, Vector3(0, 0, -1.2))
-	WorldBuilder.put(tower, Mats.box(Vector3(10.2, 16.2, 0.6)), door, door_xf * Transform3D(Basis.IDENTITY, Vector3(0, 8.1, 0)))
+	spire_door = Node3D.new()
+	spire_door.name = "SpireDoor"
+	tower.add_child(spire_door)
+	WorldBuilder.put(spire_door, Mats.box(Vector3(10.2, 16.2, 0.6)), door, door_xf * Transform3D(Basis.IDENTITY, Vector3(0, 8.1, 0)))
 	for k in 5:
 		var gy := 2.0 + k * 3.0
-		WorldBuilder.put(tower, Mats.box(Vector3(8.6 - k * 0.5, 0.16, 0.2)), rune, door_xf * Transform3D(Basis.IDENTITY, Vector3(0, gy, 0.35)), false)
-	WorldBuilder.put(tower, Mats.box(Vector3(0.18, 15.0, 0.2)), rune, door_xf * Transform3D(Basis.IDENTITY, Vector3(0, 8.0, 0.36)), false)
+		WorldBuilder.put(spire_door, Mats.box(Vector3(8.6 - k * 0.5, 0.16, 0.2)), rune, door_xf * Transform3D(Basis.IDENTITY, Vector3(0, gy, 0.35)), false)
+	WorldBuilder.put(spire_door, Mats.box(Vector3(0.18, 15.0, 0.2)), rune, door_xf * Transform3D(Basis.IDENTITY, Vector3(0, 8.0, 0.36)), false)
+	spire_portal = Node3D.new()
+	spire_portal.name = "SpirePortal"
+	spire_portal.visible = false
+	tower.add_child(spire_portal)
+	var veil := Mats.toon(ACCENT, false, 0.0, ACCENT * 1.6, 0.0)
+	WorldBuilder.put(spire_portal, Mats.box(Vector3(9.6, 15.6, 0.2)), veil, door_xf * Transform3D(Basis.IDENTITY, Vector3(0, 8.1, -0.2)), false)
+	var pl := OmniLight3D.new()
+	pl.light_color = ACCENT
+	pl.light_energy = 4.0
+	pl.omni_range = 26.0
+	pl.transform = door_xf * Transform3D(Basis.IDENTITY, Vector3(0, 7.0, 5.0))
+	spire_portal.add_child(pl)
 	var light := OmniLight3D.new()
 	light.light_color = ACCENT
 	light.light_energy = 2.5
@@ -733,55 +902,41 @@ static func _spire_gate() -> void:
 	tower.add_child(light)
 
 
-# ------------------------------------------------------------ the arena
+# ------------------------------------------------------------ the hidden cave
 
-static func _arena() -> void:
-	var c := Layout.ARENA
-	var y := Terrain.pad_levels[4]
-	WorldBuilder.occupy(c, Layout.ARENA_R + 5.0)
-	# Openings where the roads arrive.
-	var gaps: Array[float] = []
-	for rp in Terrain.road_paths:
-		var last := rp[rp.size() - 1]
-		if last.distance_to(c) < Layout.ARENA_R + 14.0:
-			gaps.append(atan2(last.y - c.y, last.x - c.x))
-	var stone := WorldBuilder.stone("T_Brick_BaseColor", Color(0.88, 0.9, 0.96), 0.35)
-	var pillar := WorldBuilder.with_mat(Parts.get_mesh("pillar"), stone) if WorldBuilder.visual else null
-	for i in 18:
-		var a := TAU * i / 18.0
-		var skip := false
-		for g in gaps:
-			if absf(wrapf(a - g, -PI, PI)) < 0.32:
-				skip = true
-		if skip:
-			continue
-		var p := c + Vector2(cos(a), sin(a)) * (Layout.ARENA_R + 0.8)
-		var h := WorldBuilder.rng.randf_range(0.55, 1.15)
-		var py := Terrain.at(p)
-		WorldBuilder.solid_cyl(1.0, 8.0 * h, Vector3(p.x, py, p.y))
-		if pillar:
-			WorldBuilder.add(pillar, WorldBuilder.xf(Vector3(p.x, py - 0.3, p.y), a, Vector3(1.05, h, 1.05)), 400.0)
-			WorldBuilder.add(WorldBuilder.with_mat(Mats.box(Vector3(2.15, 0.3, 2.15)), WorldBuilder.glow(ACCENT, 1.2)),
-				WorldBuilder.xf(Vector3(p.x, py + 8.0 * h - 1.0, p.y), a), 400.0, false)
-	for i in 4:
-		var a := TAU * i / 4.0 + PI * 0.25
-		var p := c + Vector2(cos(a), sin(a)) * 15.0
-		var base := Vector3(p.x, y, p.y)
-		WorldBuilder.solid_cyl(0.55, 1.4, base)
-		if not WorldBuilder.visual:
-			continue
-		var dark := WorldBuilder.stone("T_Brick_BaseColor", Color(0.6, 0.62, 0.7), 0.8)
-		WorldBuilder.put(WorldBuilder.level, Mats.cylinder(0.5, 0.35, 1.2, 8), dark, WorldBuilder.xf(base + Vector3(0, 0.6, 0)))
-		var flame := WorldBuilder.put(WorldBuilder.level, Mats.sphere(0.45, 8, 6), WorldBuilder.glow(ACCENT, 2.0), WorldBuilder.xf(base + Vector3(0, 1.45, 0), 0.0, Vector3(1, 1.4, 1)), false)
-		var tw := flame.create_tween().set_loops()
-		tw.tween_property(flame, "scale", Vector3(0.85, 1.7, 0.85), 0.35 + i * 0.05).set_trans(Tween.TRANS_SINE)
-		tw.tween_property(flame, "scale", Vector3(1.05, 1.3, 1.05), 0.4).set_trans(Tween.TRANS_SINE)
-		var l := OmniLight3D.new()
-		l.light_color = ACCENT
-		l.light_energy = 1.6
-		l.omni_range = 10.0
-		l.position = base + Vector3(0, 2.0, 0)
-		WorldBuilder.level.add_child(l)
+## Behind the falls at the Silverrun's spring, a carved archway sunk into the
+## cliff: the way into the floor's boss dungeon. Nothing points to it.
+static func _spring_cave() -> void:
+	var down := (Layout.RIVER[1] - Layout.RIVER[0]).normalized()
+	var side := Vector2(-down.y, down.x)
+	var at := Layout.SPRING - down * 5.0 + side * 9.0
+	var y := Terrain.at(at + down * 2.0) - 0.2
+	var rot := atan2(down.x, down.y)
+	var xf := Transform3D(Basis(Vector3.UP, rot), Vector3(at.x, y, at.y))
+	dungeon_door = xf * Vector3(0, 0, 1.2)
+	dungeon_face = down
+	for sx: float in [-1.0, 1.0]:
+		WorldBuilder.solid_box(Vector3(1.6, 7.0, 2.4), xf * Transform3D(Basis.IDENTITY, Vector3(sx * 2.9, 3.5, 0)))
+	WorldBuilder.solid_box(Vector3(4.4, 7.0, 0.6), xf * Transform3D(Basis.IDENTITY, Vector3(0, 3.5, -2.2)))
+	WorldBuilder.occupy(at, 5.0)
+	if not WorldBuilder.visual:
+		return
+	var stone := WorldBuilder.stone("T_UnevenBrick_BaseColor", Color(0.62, 0.64, 0.62), 0.55)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	Geo.arch_block(st, xf, 7.4, 7.2, 2.4, 4.2, 3.6)
+	WorldBuilder.put(WorldBuilder.level, st.commit(), stone, Transform3D.IDENTITY)
+	# The dark beyond, and a faint cold glow deep inside.
+	var void_mat := StandardMaterial3D.new()
+	void_mat.albedo_color = Color(0.01, 0.012, 0.016)
+	void_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	WorldBuilder.put(WorldBuilder.level, Mats.box(Vector3(4.4, 6.0, 0.2)), void_mat, xf * Transform3D(Basis.IDENTITY, Vector3(0, 2.9, -1.0)), false)
+	var glow := OmniLight3D.new()
+	glow.light_color = Color(0.45, 0.7, 1.0)
+	glow.light_energy = 0.8
+	glow.omni_range = 6.0
+	glow.transform = xf * Transform3D(Basis.IDENTITY, Vector3(0, 2.0, 0.6))
+	WorldBuilder.level.add_child(glow)
 
 
 # ------------------------------------------------------------ overlook and rim
@@ -812,7 +967,7 @@ static func _overlook() -> void:
 ## Stone pylons round the rim, each holding a floating crystal: they mark
 ## where the floor ends.
 static func _pylons() -> void:
-	var n := 18
+	var n := 40
 	for i in n:
 		var a := TAU * (i + 0.5) / n
 		var p := Layout.C + Vector2(cos(a), sin(a)) * (Layout.R - 4.5)

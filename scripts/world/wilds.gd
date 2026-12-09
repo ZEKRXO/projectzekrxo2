@@ -1,6 +1,6 @@
 class_name Wilds
 ## Floor 1's nature from the Stylized Nature kit: the forests from Layout
-## (Greywood, Northwood, Eastwood, the birches by Mirror Lake...), groves and
+## (Northwood, Greywood, Westbrake, Southwood, Eastwood...), groves and
 ## lone trees across the meadows, pines up the mountain slopes, rocks and
 ## boulders, then (clients only) bushes, ferns, flowers, tufts and pebbles.
 ## Trees and big rocks get collision; the rest is decoration.
@@ -64,7 +64,110 @@ static func tree(name: String, p: Vector2, s: float, rot: float) -> void:
 		return
 	var n := _noise().get_noise_2d(p.x, p.y)
 	var custom := Color(clampf(n * 0.12 + WorldBuilder.vrng.randf_range(-0.05, 0.05), -0.12, 0.12), clampf(n * 0.5 + 0.1, 0.0, 0.35), 0, 0)
-	WorldBuilder.add(Kit.mesh(name), WorldBuilder.xf(Vector3(p.x, y, p.y), rot, Vector3.ONE * s), 360.0, true, custom)
+	var xf := WorldBuilder.xf(Vector3(p.x, y, p.y), rot, Vector3.ONE * s)
+	WorldBuilder.add(Kit.mesh(name), xf, 360.0, true, custom)
+	# Far away the tree becomes a simple crown, so woods and slopes stay
+	# wooded right across the floor instead of ending at the draw distance.
+	var far := far_tree(name)
+	if far:
+		WorldBuilder.add(far, xf, 1800.0, false, custom, 330.0)
+
+
+const FAR_LEAVES := {
+	"CommonTree": "Leaves_NormalTree", "Pine": "Leaves_Pine", "GiantPine": "Leaves_GiantPine", "Birch": "Leaves_Birch",
+	"TallThick": "Leaves_TallThick", "TwistedTree": "Leaves_TwistedTree", "CherryBlossom": "Leaves_CherryBlossom",
+}
+static var _far := {}
+static var _far_mat: ShaderMaterial
+
+
+## A low-poly stand-in for a tree model seen from far off: a cone for pines,
+## a lumpy ball for broadleaf crowns, on a thin trunk, sized from the model.
+static func far_tree(name: String) -> ArrayMesh:
+	if _far.has(name):
+		return _far[name]
+	var fam := _family(name)
+	if not FAR_LEAVES.has(fam):
+		_far[name] = null
+		return null
+	var box := Kit.mesh(name).get_aabb()
+	var tints: Array = Kit.LEAVES[FAR_LEAVES[fam]]
+	var dark: Color = tints[0]
+	var light: Color = tints[1]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var w := maxf(box.size.x, box.size.z) * 0.5
+	var top := box.end.y
+	var nz := _noise()
+	var seed_off := float(name.hash() % 1000)
+	var bark := Color(0.2, 0.15, 0.11)
+	var pine := fam.contains("Pine")
+	var crown_lo := top * (0.16 if pine else 0.38)
+	# Trunk: a thin square prism up into the crown.
+	var tr := 0.06 * top
+	var ring := [Vector3(tr, 0, 0), Vector3(0, 0, tr), Vector3(-tr, 0, 0), Vector3(0, 0, -tr)]
+	for k in 4:
+		var a: Vector3 = ring[k]
+		var b: Vector3 = ring[(k + 1) % 4]
+		var up := Vector3(0, crown_lo + 0.5, 0)
+		var n := (a + b).normalized()
+		for v in [a, b, b + up, a, b + up, a + up]:
+			st.set_normal(n)
+			st.set_color(bark)
+			st.add_vertex(v)
+	var sides := 9
+	if pine:
+		# Two stacked cones read as a fir from afar.
+		for tier in 2:
+			var y0 := lerpf(crown_lo, top, 0.42 * tier)
+			var y1 := top if tier == 1 else lerpf(crown_lo, top, 0.78)
+			var r0 := w * (0.92 if tier == 0 else 0.62)
+			for k in sides:
+				var a0 := TAU * k / sides
+				var a1 := TAU * (k + 1) / sides
+				var p0 := Vector3(cos(a0) * r0, y0, sin(a0) * r0)
+				var p1 := Vector3(cos(a1) * r0, y0, sin(a1) * r0)
+				var apex := Vector3(0, y1, 0)
+				var n0 := Vector3(cos(a0), r0 / maxf(y1 - y0, 0.1), sin(a0)).normalized()
+				var n1 := Vector3(cos(a1), r0 / maxf(y1 - y0, 0.1), sin(a1)).normalized()
+				var c0 := dark.lerp(light, 0.25 + 0.15 * tier)
+				st.set_normal(n0); st.set_color(c0); st.add_vertex(p0)
+				st.set_normal(n1); st.set_color(c0); st.add_vertex(p1)
+				st.set_normal((n0 + n1).normalized() + Vector3(0, 0.6, 0)); st.set_color(light.lerp(dark, 0.2)); st.add_vertex(apex)
+				# underside
+				st.set_normal(Vector3.DOWN); st.set_color(dark * 0.8); st.add_vertex(p1)
+				st.set_normal(Vector3.DOWN); st.set_color(dark * 0.8); st.add_vertex(p0)
+				st.set_normal(Vector3.DOWN); st.set_color(dark * 0.8); st.add_vertex(Vector3(0, y0 + 0.3, 0))
+	else:
+		# A squashed ball with lumps, centred in the upper part of the model.
+		var cy := lerpf(crown_lo, top, 0.52)
+		var ry := (top - crown_lo) * 0.52
+		var rings := 5
+		var pts := []
+		for j in rings + 1:
+			var row := []
+			var phi := PI * j / rings
+			for k in sides + 1:
+				var th := TAU * (k % sides) / sides
+				var d := Vector3(sin(phi) * cos(th), cos(phi), sin(phi) * sin(th))
+				var bump := 1.0 + 0.22 * nz.get_noise_3d(d.x * 90.0 + seed_off, d.y * 90.0, d.z * 90.0)
+				row.append([Vector3(d.x * w * 0.95, d.y * ry, d.z * w * 0.95) * bump + Vector3(0, cy, 0), d])
+			pts.append(row)
+		for j in rings:
+			for k in sides:
+				var quad := [pts[j][k], pts[j + 1][k], pts[j + 1][k + 1], pts[j][k], pts[j + 1][k + 1], pts[j][k + 1]]
+				for q in quad:
+					var d: Vector3 = q[1]
+					st.set_normal(d)
+					st.set_color(dark.lerp(light, clampf(0.25 + 0.55 * (d.y * 0.5 + 0.5), 0.0, 1.0)))
+					st.add_vertex(q[0])
+	var mesh := st.commit()
+	if _far_mat == null:
+		_far_mat = ShaderMaterial.new()
+		_far_mat.shader = load("res://shaders/far_tree.gdshader")
+	mesh.surface_set_material(0, _far_mat)
+	_far[name] = mesh
+	return mesh
 
 
 static func _pick(mix: String) -> String:
@@ -133,7 +236,7 @@ static func _random_on_floor(margin: float) -> Vector2:
 
 ## Groves of a few trees and lone trees across the meadows.
 static func _groves() -> void:
-	for g in 120:
+	for g in 520:
 		var p := _random_on_floor(14.0)
 		if _in_forest(p) or Layout.mountain_mask(p) > 0.15:
 			continue
@@ -144,15 +247,16 @@ static func _groves() -> void:
 				var name := _pick("meadow")
 				tree(name, q, _scale(name), WorldBuilder.rng.randf() * TAU)
 	# A few blossom trees by the lake and the town gates.
-	for k in 10:
+	for k in 18:
 		var a := WorldBuilder.rng.randf() * TAU
-		var q := Layout.LAKE + Vector2(cos(a), sin(a)) * (Layout.LAKE_R + WorldBuilder.rng.randf_range(8.0, 18.0))
+		var dir := Vector2(cos(a), sin(a))
+		var q := Layout.LAKE + dir * (Terrain.lake_radius(Layout.LAKE + dir) + WorldBuilder.rng.randf_range(8.0, 18.0))
 		if _spot_ok(q, 3.0):
 			tree("CherryBlossom_%d" % (1 + k % 2), q, WorldBuilder.rng.randf_range(0.62, 0.8), WorldBuilder.rng.randf() * TAU)
 
 
 static func _mountain_pines() -> void:
-	for i in 2600:
+	for i in 9000:
 		var p := _random_on_floor(6.0)
 		var m := Layout.mountain_mask(p)
 		if m < 0.06 or m > 0.8:
@@ -168,8 +272,8 @@ static func _mountain_pines() -> void:
 
 static func _rocks() -> void:
 	var placed := 0
-	for i in 1400:
-		if placed >= 300:
+	for i in 5200:
+		if placed >= 1100:
 			break
 		var p := _random_on_floor(6.0)
 		var m := Layout.mountain_mask(p)
@@ -194,7 +298,7 @@ static func _rocks() -> void:
 		placed += 1
 	# Boulders along the river banks.
 	var n := Terrain.river_pts.size()
-	for k in 46:
+	for k in 160:
 		var s := WorldBuilder.rng.randi_range(10, n - 10)
 		var p := Terrain.river_pts[s]
 		var fwd := (Terrain.river_pts[mini(s + 1, n - 1)] - Terrain.river_pts[s - 1]).normalized()
@@ -281,7 +385,7 @@ static func _road_edges() -> void:
 static func _meadows() -> void:
 	var r := WorldBuilder.vrng
 	var flowers := ["Flower_1_Group", "Flower_2_Group", "Flower_3_Group", "Flower_4_Group", "Flower_7_Group"]
-	for g in 170:
+	for g in 700:
 		var a := r.randf() * TAU
 		var c := Layout.C + Vector2(cos(a), sin(a)) * sqrt(r.randf()) * (Layout.R - 10.0)
 		if _in_forest(c) or Layout.mountain_mask(c) > 0.2:
@@ -297,7 +401,7 @@ static func _meadows() -> void:
 			else:
 				_deco(kind_a if r.randf() < 0.7 else kind_b, p, r.randf_range(0.7, 1.05), 90.0)
 	# Tufts round the rocks and under lone trees.
-	for i in 900:
+	for i in 3500:
 		var a := r.randf() * TAU
 		var p := Layout.C + Vector2(cos(a), sin(a)) * sqrt(r.randf()) * (Layout.R - 6.0)
 		if Layout.mountain_mask(p) > 0.5 or not _deco_ok(p, 0.3):

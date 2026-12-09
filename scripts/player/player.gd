@@ -7,10 +7,12 @@ extends Entity
 ##
 ## Controls: LMB combo (bow: hold to draw, release to loose; staff: cast),
 ## R weapon special, F block (hold) or parry (tap just before a hit), Space
-## jump, tap Shift dodge / hold sprint, hold 1-4 to charge an Art and release
-## when full, Q / MMB lock on.
+## jump, tap Shift dodge / hold sprint, Q / MMB lock on. The hotbar (1-8)
+## holds Arts (hold to charge, release when full), weapons (press to draw)
+## and draughts (press to drink).
 
 signal feedback(kind: String, value: float, extra: String)
+signal bag_changed
 
 const COMBO_GRACE := 0.7        # after a combo hit ends, the next click still continues it
 const BUFFER_TIME := 0.4
@@ -35,6 +37,7 @@ var peer_id := 1
 var xp := 0
 var stamina := GameData.STAMINA_MAX
 var charging_slot := -1
+var _charge_key := -1           # owner: the hotbar slot whose Art is charging
 var in_safe := true
 var serial := 0
 var weapon_kind := "sword":
@@ -50,6 +53,18 @@ var stats := {"str": 0, "agi": 0, "vit": 0, "dex": 0, "int": 0}
 var stat_points := 0
 var sigil := ""
 var parries := 0
+# The bag (GameData.INV_SIZE slots of {} or {"id", "n", "r", "u"}), the purse
+# and the weapon in hand (by item id "u"). The server's copy is the truth; the
+# owner gets a copy after every change. Other peers never see it.
+var inv: Array = []
+var aur := 0
+var weapon_uid := 0
+var weapon_r := 0               # rarity of the weapon in hand
+var hotbar: Array = []          # owner only: GameData.HOTBAR_SIZE entries
+var _next_uid := 1              # server
+var _heal_left := 0.0           # server: HP still to come from a draught
+var _heal_rate := 0.0
+var _use_ready := 0.0           # server: next time a consumable can be used
 var airborne := false
 var aiming := 0.0               # bow drawn / staff raised, 0..1 (replicated)
 var aim_pitch := 0.0            # radians, + up (replicated)
@@ -148,6 +163,13 @@ func setup(data: Dictionary) -> void:
 	sigil = data.get("sigil", "")
 	parries = int(data.get("parries", 0))
 	mastery = (data.get("mastery", {}) as Dictionary).duplicate()
+	var san: Array = GameData.sanitize_inv(data.get("inv", []))
+	inv = san[0]
+	_next_uid = san[1]
+	aur = maxi(int(data.get("aur", 0)), 0)
+	weapon_uid = int(data.get("wuid", 0))
+	var wi := find_uid(weapon_uid)
+	weapon_r = int(inv[wi].r) if wi >= 0 else 0
 	max_hp = GameData.max_hp_for_level(level, stat("vit"))
 	hp = max_hp
 	position = data.pos
@@ -223,23 +245,18 @@ func gain_mastery(amount: int) -> void:
 		send_feedback("mastery", float(GameData.mastery_level(int(m[weapon_kind]))), weapon_kind)
 
 
-func request_weapon(kind: String) -> void:
-	if multiplayer.is_server():
-		srv_set_weapon(kind)
-	else:
-		srv_set_weapon.rpc_id(1, kind)
-
-
-## Server: swap to another weapon. Any weapon is allowed; traits never lock one.
-@rpc("any_peer", "call_remote", "reliable")
+## Server (and tests): put a weapon of this kind in hand, from the bag if
+## there is one. Clients equip through srv_equip with an item they own.
 func srv_set_weapon(kind: String) -> void:
-	if not multiplayer.is_server() or dead:
+	if not multiplayer.is_server() or dead or not GameData.WEAPONS.has(kind):
 		return
-	var sender := multiplayer.get_remote_sender_id()
-	if sender != 0 and sender != peer_id:
-		return
-	if GameData.WEAPONS.has(kind):
-		weapon_kind = kind
+	for i in inv.size():
+		var e: Dictionary = inv[i]
+		if not e.is_empty() and e.id == kind:
+			_equip_slot(i)
+			return
+	weapon_kind = kind
+	weapon_r = 0
 
 
 static func _config(props: Array, always: Array) -> SceneReplicationConfig:
@@ -257,6 +274,7 @@ func _ready() -> void:
 	if is_local():
 		_build_camera()
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		hotbar = Profile.load_hotbar(weapon_uid)
 
 
 func _build_camera() -> void:
@@ -484,8 +502,10 @@ func _owner_physics(delta: float) -> void:
 	move_and_slide()
 	airborne = not is_on_floor()
 	net_pos = global_position
-	if global_position.y < -30.0:
-		global_position = Vector3(0, 2, 0)
+	if global_position.y < -30.0 and global_position.y > Dungeon.ORIGIN.y + 200.0:
+		global_position = Vector3(0, 2, 0)          # fell off the floor
+	elif global_position.y < Dungeon.ORIGIN.y - 40.0:
+		global_position = Dungeon.ORIGIN + Vector3(0, 1, 0)
 	# A recovery pose clears as soon as you move.
 	if action == "" and model.is_acting() and (wish.length() > 0.1 or airborne):
 		_anim("s")
@@ -538,19 +558,31 @@ func _handle_combat_input(delta: float, wish: Vector3) -> void:
 	else:
 		guard = GameData.Guard.NONE
 
-	# Arts: hold 1-4 to charge, release when full.
+	# Hotbar 1-8: an Art charges while its key is held and fires when the key
+	# is let go at full charge; a weapon is drawn; a draught is drunk.
 	var can_air_art := not airborne or sigil == "skyrend"
-	for i in 4:
-		var act := "art_%d" % (i + 1)
-		if Input.is_action_pressed(act) and _can_charge() and guard == GameData.Guard.NONE \
-				and (charging_slot == -1 or charging_slot == i):
-			charging_slot = i
-			art_charge[i] = minf(art_charge[i] + delta, arts()[i].charge)
-		elif charging_slot == i and not Input.is_action_pressed(act):
-			charging_slot = -1
-			if art_charge[i] >= arts()[i].charge - 0.001 and can_air_art and _can_attack(true):
-				_start_art(i)
-				return
+	for s in hotbar.size():
+		var e: Dictionary = hotbar[s]
+		if e.is_empty():
+			continue
+		var act := "hot_%d" % (s + 1)
+		if str(e.get("t", "")) == "art":
+			var i := int(e.get("i", -1))
+			if i < 0 or i > 3:
+				continue
+			if Input.is_action_pressed(act) and _can_charge() and guard == GameData.Guard.NONE \
+					and (charging_slot == -1 or (charging_slot == i and _charge_key == s)):
+				charging_slot = i
+				_charge_key = s
+				art_charge[i] = minf(art_charge[i] + delta, arts()[i].charge)
+			elif charging_slot == i and _charge_key == s and not Input.is_action_pressed(act):
+				charging_slot = -1
+				_charge_key = -1
+				if art_charge[i] >= arts()[i].charge - 0.001 and can_air_art and _can_attack(true):
+					_start_art(i)
+					return
+		elif Input.is_action_just_pressed(act):
+			use_hotbar(s)
 
 	# Bow: hold to draw, release to loose.
 	if weapon_kind == "bow":
@@ -1129,13 +1161,14 @@ func damage_mult(def: Dictionary, target: Entity) -> float:
 		_:
 			if trait_id == "affinity_" + weapon_kind: m *= 1.15
 	m *= 1.0 + GameData.MASTERY_DAMAGE_PER_LEVEL * mastery_level()
+	m *= float(GameData.RARITY[clampi(weapon_r, 0, GameData.RARITY.size() - 1)].dmg)
 	if sigil == "floorbreaker" and target is Mob and target.is_boss:
 		m *= 1.25
 	return m
 
 
 func crit_chance() -> float:
-	var c := GameData.CRIT_CHANCE + 0.005 * stat("dex")
+	var c := GameData.CRIT_CHANCE + 0.005 * stat("dex") + float(GameData.RARITY[clampi(weapon_r, 0, GameData.RARITY.size() - 1)].crit)
 	if trait_id == "deadeye" and GameData.weapon(weapon_kind).get("ranged", false):
 		c += 0.1
 	return c
@@ -1191,6 +1224,8 @@ func cl_feedback(kind: String, value: float, extra: String) -> void:
 				_anim("h:" + HURT_CLIPS[randi() % HURT_CLIPS.size()])
 		"xp", "progress", "sigil", "mastery":
 			_save_progress()
+		"teleport":
+			pass
 		"died":
 			lock_target = null
 			charging_slot = -1
@@ -1224,6 +1259,10 @@ func _interrupt() -> void:
 
 func _server_tick(delta: float) -> void:
 	var t := now()
+	if _heal_left > 0.0 and not dead:
+		var h := minf(_heal_rate * delta, _heal_left)
+		_heal_left -= h
+		hp = minf(hp + h, max_hp)
 	var flat := Vector2(net_pos.x, net_pos.z)
 	in_safe = flat.length() < GameData.SAFE_ZONE_RADIUS
 	if brand == GameData.Brand.AGGRESSOR and t > aggressor_until:
@@ -1239,3 +1278,292 @@ func _server_tick(delta: float) -> void:
 
 func art_flash(i: int) -> float:
 	return _art_flash[i]
+
+
+# ---------------------------------------------------------------- bag
+
+func find_uid(u: int) -> int:
+	if u <= 0:
+		return -1
+	for i in inv.size():
+		var e: Dictionary = inv[i]
+		if not e.is_empty() and int(e.u) == u:
+			return i
+	return -1
+
+
+func count_of(id: String) -> int:
+	var n := 0
+	for e: Dictionary in inv:
+		if not e.is_empty() and e.id == id:
+			n += int(e.n)
+	return n
+
+
+func free_slots() -> int:
+	var n := 0
+	for e: Dictionary in inv:
+		if e.is_empty():
+			n += 1
+	return n
+
+
+## Owner: press a hotbar slot that holds an item.
+func use_hotbar(s: int) -> void:
+	if s < 0 or s >= hotbar.size() or dead:
+		return
+	var e: Dictionary = hotbar[s]
+	if str(e.get("t", "")) != "item":
+		return
+	if e.has("u"):
+		var i := find_uid(int(e.u))
+		if i >= 0 and GameData.is_weapon_item(str(inv[i].id)) and int(e.u) != weapon_uid and action == "" and charging_slot < 0:
+			ask("srv_equip", [int(e.u)])
+	elif e.has("id") and count_of(str(e.id)) > 0:
+		ask("srv_use", [str(e.id)])
+
+
+## Owner: call a server function (directly when we are the server).
+func ask(method: String, args: Array = []) -> void:
+	if multiplayer.is_server():
+		callv(method, args)
+	else:
+		callv("rpc_id", [1, StringName(method)] + args)
+
+
+## Owner: the hotbar was changed by the UI.
+func save_hotbar() -> void:
+	Profile.record_hotbar(hotbar)
+
+
+## Owner: forget hotbar items that are gone for good (weapons sold or
+## dropped). Draughts stay so the slot fills again when you buy more.
+func _prune_hotbar() -> void:
+	if hotbar.is_empty():
+		return
+	var changed := false
+	for s in hotbar.size():
+		var e: Dictionary = hotbar[s]
+		if str(e.get("t", "")) == "item" and e.has("u") and find_uid(int(e.u)) < 0:
+			hotbar[s] = {}
+			changed = true
+	if changed:
+		save_hotbar()
+
+
+## Server: put an item in the bag, topping up stacks first. Returns how many
+## did not fit.
+func add_item(it: Dictionary) -> int:
+	var id := str(it.get("id", ""))
+	if not GameData.ITEMS.has(id):
+		return 0
+	var left := maxi(int(it.get("n", 1)), 1)
+	if GameData.is_weapon_item(id):
+		for i in inv.size():
+			if (inv[i] as Dictionary).is_empty():
+				inv[i] = {"id": id, "n": 1, "r": clampi(int(it.get("r", 0)), 0, GameData.RARITY.size() - 1), "u": _next_uid}
+				_next_uid += 1
+				return 0
+		return 1
+	for e: Dictionary in inv:
+		if left > 0 and not e.is_empty() and e.id == id and int(e.n) < GameData.STACK_MAX:
+			var put := mini(GameData.STACK_MAX - int(e.n), left)
+			e.n = int(e.n) + put
+			left -= put
+	for i in inv.size():
+		if left <= 0:
+			break
+		if (inv[i] as Dictionary).is_empty():
+			var put := mini(GameData.STACK_MAX, left)
+			inv[i] = {"id": id, "n": put, "r": 0, "u": _next_uid}
+			_next_uid += 1
+			left -= put
+	return left
+
+
+## Server: send the owner its bag.
+func push_inv() -> void:
+	if not multiplayer.is_server():
+		return
+	if peer_id == multiplayer.get_unique_id():
+		cl_inv(inv, aur, weapon_uid)
+	elif peer_id in multiplayer.get_peers():
+		cl_inv.rpc_id(peer_id, inv, aur, weapon_uid)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func cl_inv(new_inv: Array, new_aur: int, wuid: int) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if sender != 0 and sender != 1:
+		return
+	if not multiplayer.is_server():
+		inv = GameData.sanitize_inv(new_inv)[0]
+		aur = new_aur
+		weapon_uid = wuid
+	var wi := find_uid(weapon_uid)
+	weapon_r = int(inv[wi].r) if wi >= 0 else 0
+	if is_local():
+		_prune_hotbar()
+		Profile.record_bag(inv, aur, weapon_uid)
+	bag_changed.emit()
+
+
+func _from_owner() -> bool:
+	var sender := multiplayer.get_remote_sender_id()
+	return multiplayer.is_server() and (sender == 0 or sender == peer_id)
+
+
+func _equip_slot(i: int) -> void:
+	var e: Dictionary = inv[i]
+	weapon_uid = int(e.u)
+	weapon_r = int(e.r)
+	weapon_kind = str(e.id)
+	push_inv()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_equip(u: int) -> void:
+	if not _from_owner() or dead:
+		return
+	var i := find_uid(u)
+	if i >= 0 and GameData.is_weapon_item(str(inv[i].id)):
+		_equip_slot(i)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_use(id: String) -> void:
+	if not _from_owner() or dead:
+		return
+	var d := GameData.item_def(id)
+	if str(d.get("kind", "")) != "use" or now() < _use_ready:
+		return
+	# Drink from the smallest stack so bag slots free up.
+	var best := -1
+	for i in inv.size():
+		var e: Dictionary = inv[i]
+		if not e.is_empty() and e.id == id and (best < 0 or int(e.n) < int(inv[best].n)):
+			best = i
+	if best < 0:
+		return
+	var e: Dictionary = inv[best]
+	e.n = int(e.n) - 1
+	if int(e.n) <= 0:
+		inv[best] = {}
+	_use_ready = now() + 1.0
+	_heal_left = max_hp * float(d.get("heal", 0.0))
+	_heal_rate = _heal_left / maxf(float(d.get("time", 1.0)), 0.1)
+	push_inv()
+	send_feedback("used", 0.0, id)
+	var world := get_tree().current_scene
+	if world and world.has_method("fx_heal"):
+		world._all(&"fx_heal", global_position)
+
+
+## Server: swap two bag slots, or merge two stacks of the same thing.
+@rpc("any_peer", "call_remote", "reliable")
+func srv_move(a: int, b: int) -> void:
+	if not _from_owner() or a == b or a < 0 or b < 0 or a >= inv.size() or b >= inv.size():
+		return
+	var ea: Dictionary = inv[a]
+	var eb: Dictionary = inv[b]
+	if not ea.is_empty() and not eb.is_empty() and ea.id == eb.id and not GameData.is_weapon_item(str(ea.id)):
+		var put := mini(GameData.STACK_MAX - int(eb.n), int(ea.n))
+		eb.n = int(eb.n) + put
+		ea.n = int(ea.n) - put
+		if int(ea.n) <= 0:
+			inv[a] = {}
+	else:
+		inv[a] = eb
+		inv[b] = ea
+	push_inv()
+
+
+## Server: drop a stack at your feet for anyone to pick up.
+@rpc("any_peer", "call_remote", "reliable")
+func srv_drop(a: int) -> void:
+	if not _from_owner() or dead or a < 0 or a >= inv.size():
+		return
+	var e: Dictionary = inv[a]
+	if e.is_empty() or int(e.u) == weapon_uid:
+		return
+	inv[a] = {}
+	push_inv()
+	var world := get_tree().current_scene
+	if world and world.has_method("spawn_loot"):
+		# Anyone can take it, but not you again until you have walked away.
+		var l = world.spawn_loot(global_position + forward() * 1.2, [{"id": e.id, "n": e.n, "r": e.r}], 0, 0, "", 0.0, 600.0)
+		if l:
+			l.block_peer = peer_id
+
+
+func near_shop() -> bool:
+	return Vector2(global_position.x, global_position.z).distance_to(Layout.shop_pos()) < GameData.SHOP_RANGE + 1.5
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_buy(id: String) -> void:
+	if not _from_owner() or dead or not id in GameData.SHOP_STOCK or not near_shop():
+		return
+	var price := int(GameData.item_def(id).price)
+	if aur < price:
+		send_feedback("shop", 0.0, "poor")
+		return
+	if add_item({"id": id, "n": 1, "r": 0}) > 0:
+		send_feedback("shop", 0.0, "full")
+		return
+	aur -= price
+	push_inv()
+	send_feedback("shop", float(price), "bought:" + id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_sell(a: int) -> void:
+	if not _from_owner() or dead or not near_shop() or a < 0 or a >= inv.size():
+		return
+	var e: Dictionary = inv[a]
+	if e.is_empty() or int(e.u) == weapon_uid:
+		return
+	var gain := GameData.sell_price(e) * int(e.n)
+	inv[a] = {}
+	aur += gain
+	push_inv()
+	send_feedback("shop", float(gain), "sold:" + str(e.id))
+
+
+## Owner asks to use something in the world (a cave mouth, a portal...).
+@rpc("any_peer", "call_remote", "reliable")
+func srv_interact(what: String) -> void:
+	if not _from_owner() or dead:
+		return
+	var world := get_tree().current_scene
+	if world and world.has_method("on_interact"):
+		world.on_interact(self, what)
+
+
+## Server: move this player somewhere else (the owner moves itself).
+func teleport(pos: Vector3, face: float) -> void:
+	if not multiplayer.is_server():
+		return
+	if peer_id == multiplayer.get_unique_id():
+		cl_teleport(pos, face)
+	else:
+		global_position = pos
+		net_pos = pos
+		if peer_id in multiplayer.get_peers():
+			cl_teleport.rpc_id(peer_id, pos, face)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func cl_teleport(pos: Vector3, face: float) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if sender != 0 and sender != 1:
+		return
+	global_position = pos
+	net_pos = pos
+	velocity = Vector3.ZERO
+	facing = face
+	_cam_yaw = face
+	lock_target = null
+	if cam_rig:
+		cam_rig.global_position = pos + Vector3(0, 1.55, 0)
+	feedback.emit("teleport", 0.0, "")

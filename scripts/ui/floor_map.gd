@@ -5,8 +5,8 @@ extends Control
 ## and every house as a roof, so it reads like a hand-drawn map. It renders
 ## once on a worker thread when the world is built.
 
-const SIZE := 640
-const SPAN := 616.0                    # metres across the picture
+const SIZE := 1024
+const SPAN := 1432.0                   # metres across the picture
 
 static var texture: ImageTexture
 static var _image: Image
@@ -63,11 +63,12 @@ static func _render() -> void:
 		_line(img, ((b[0] as Vector2) - o) / mpp, ((b[1] as Vector2) - o) / mpp, 3.0 / mpp, Color(0.86, 0.82, 0.74))
 	for h in WorldBuilder.map_houses:
 		_rect(img, h[0], h[1], h[2], h[3], o, mpp)
-	# Hearthstead's wall, the Spire Gate and the arena ring.
+	# Hearthstead's wall, Greywatch Keep and the Spire Gate.
 	_ring(img, (Layout.TOWN - o) / mpp, (Layout.TOWN_WALL - 1.4) / mpp, (Layout.TOWN_WALL + 1.4) / mpp, Color(0.9, 0.88, 0.84))
+	_ring(img, (Layout.CASTLE - o) / mpp, (Layout.CASTLE_R - 1.6) / mpp, (Layout.CASTLE_R + 1.6) / mpp, Color(0.72, 0.72, 0.76))
+	_disc(img, (Layout.CASTLE + Vector2(-4, -3) - o) / mpp, 8.5 / mpp, Color(0.62, 0.62, 0.68))
 	_disc(img, (Layout.TOWER - o) / mpp, Layout.TOWER_R / mpp, Color(0.92, 0.94, 1.0))
 	_ring(img, (Layout.TOWER - o) / mpp, (Layout.TOWER_R - 3.0) / mpp, (Layout.TOWER_R - 1.5) / mpp, Color(0.45, 0.9, 0.85))
-	_ring(img, (Layout.ARENA - o) / mpp, (Layout.ARENA_R - 0.6) / mpp, (Layout.ARENA_R + 1.2) / mpp, Color(0.86, 0.88, 0.94))
 	# A dark rim round the floor's edge.
 	_ring(img, (Layout.C - o) / mpp, (Layout.R - 2.5) / mpp, (Layout.R + 0.5) / mpp, Color(0.28, 0.22, 0.18))
 	_image = img
@@ -175,7 +176,7 @@ func _draw() -> void:
 	for pl in Layout.PLACES:
 		var kind: String = pl[3]
 		var at: Vector2 = place.call((pl[1] as Vector2) + (pl[4] if pl.size() > 4 else Vector2.ZERO))
-		var fs := 22 if kind == "town" else (17 if kind in ["village", "tower", "arena"] else 15)
+		var fs := 22 if kind == "town" else (17 if kind in ["village", "tower", "castle"] else 15)
 		var col := Color(1, 1, 1, 0.95) if kind != "forest" else Color(0.9, 1.0, 0.86, 0.9)
 		if kind == "forest":
 			at += Vector2(0, 4)
@@ -183,12 +184,14 @@ func _draw() -> void:
 			at += Vector2(0, -Layout.TOWN_WALL / SPAN * d - 12.0)
 		elif kind in ["village", "ruins", "landmark"]:
 			at += Vector2(0, 22)
-		elif kind in ["tower", "arena"]:
-			at += Vector2(0, -Layout.TOWER_R / SPAN * d - 10.0) if kind == "tower" else Vector2(0, Layout.ARENA_R / SPAN * d + 16.0)
+		elif kind == "tower":
+			at += Vector2(0, -Layout.TOWER_R / SPAN * d - 10.0)
+		elif kind == "castle":
+			at += Vector2(0, -Layout.CASTLE_R / SPAN * d - 8.0)
 		var text: String = pl[0]
 		draw_string_outline(font, at - Vector2(130, 0), text, HORIZONTAL_ALIGNMENT_CENTER, 260, fs, 6, Color(0.1, 0.12, 0.14, 0.85))
 		draw_string(font, at - Vector2(130, 0), text, HORIZONTAL_ALIGNMENT_CENTER, 260, fs, col)
-	var peaks: Vector2 = place.call(Layout.C + Vector2(-20, -250))
+	var peaks: Vector2 = place.call(Layout.C + Vector2(382, -470))
 	draw_string_outline(font, peaks - Vector2(130, 0), "Greyback Peaks", HORIZONTAL_ALIGNMENT_CENTER, 260, 17, 6, Color(0.1, 0.12, 0.14, 0.85))
 	draw_string(font, peaks - Vector2(130, 0), "Greyback Peaks", HORIZONTAL_ALIGNMENT_CENTER, 260, 17, Color(1, 1, 1, 0.95))
 	# Waystone, Spire Gate door and the players.

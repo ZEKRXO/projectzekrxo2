@@ -18,6 +18,10 @@ var _ai_t0 := 0
 var _ai_hp := 0.0
 var _ai_max := 0.0
 var _ai_seen := {}
+var _bag_t := 0
+var _bag_phase := 0
+var _hp_low := 0.0
+var _aur0 := 0
 
 
 func _initialize() -> void:
@@ -249,7 +253,9 @@ func _process(_delta: float) -> bool:
 					p.hp = _ai_max
 					p.global_position = Vector3(0, 2.3, 4)
 					p.net_pos = p.global_position
-					_step = 1
+					_step = 8
+		8:
+			_bag_and_hollow(_world.players()[0])
 		5:
 			# Arrow Rain pulses land over the next second or so.
 			if Time.get_ticks_msec() - _t3 > 1800:
@@ -261,6 +267,11 @@ func _process(_delta: float) -> bool:
 				var profile := root.get_node("Profile")
 				_check(not profile.has_character(), "permadeath wiped the character")
 				_check(profile.fallen.size() == 1 and profile.fallen[0].name == "Tester", "memorial added to Fallen wall")
+				var bag_left := false
+				for c in _world.entities.get_children():
+					if _is_loot(c) and c.tier == 9:
+						bag_left = true
+				_check(bag_left, "a fallen character leaves their belongings on the ground")
 				_step = 3
 				_t3 = Time.get_ticks_msec()
 		3:
@@ -269,3 +280,119 @@ func _process(_delta: float) -> bool:
 				print("[smoke] done, %d failure(s)" % _fails)
 				quit(1 if _fails > 0 else 0)
 	return false
+
+
+# Classes are looked up at run time: this script compiles before the
+# autoloads exist, and those classes use them.
+func _is_loot(c: Node) -> bool:
+	return c.get_script() == load("res://scripts/world/loot_drop.gd")
+
+
+func _loot_near(at: Vector3, r := 3.0) -> Node:
+	for c in _world.entities.get_children():
+		if _is_loot(c) and not c.is_queued_for_deletion() and c.global_position.distance_to(at) < r:
+			return c
+	return null
+
+
+func _slot_of(p, id: String) -> int:
+	for i in p.inv.size():
+		if not p.inv[i].is_empty() and p.inv[i].id == id:
+			return i
+	return -1
+
+
+## Bag, loot, draughts, the shop, dropping things and the Hollow's first gate.
+func _bag_and_hollow(p) -> void:
+	var gd := root.get_node("GameData")
+	var dg = load("res://scripts/world/dungeon.gd")
+	var st = load("res://scripts/world/settlements.gd")
+	var now := Time.get_ticks_msec()
+	match _bag_phase:
+		0:
+			_check(p.count_of("potion") == 3 and p.aur == gd.START_AUR, "new character starts with 3 draughts and %d Aur" % gd.START_AUR)
+			var wi: int = p.find_uid(p.weapon_uid)
+			_check(wi >= 0 and p.inv[wi].id == "sword", "the starting sword is in the bag and in hand")
+			var boar = _live_husk("boar")
+			var at: Vector3 = boar.global_position
+			boar.contributors[p.peer_id] = 1.0
+			_world._kill(boar, p)
+			var drop = _loot_near(at)
+			_check(drop != null and drop.owner_peer == p.peer_id, "a slain boar drops loot for its killer")
+			_aur0 = p.aur
+			if drop:
+				p.global_position = drop.global_position
+				p.net_pos = p.global_position
+			_bag_t = now
+			_bag_phase = 1
+		1:
+			if now - _bag_t < 500:
+				return
+			_check(p.aur > _aur0, "walking over the drop picks it up (%d -> %d Aur)" % [_aur0, p.aur])
+			# A draught heals over a few seconds.
+			p.hp = p.max_hp * 0.3
+			_hp_low = p.hp
+			p.srv_use("potion")
+			_check(p.count_of("potion") == 2, "drinking uses up a draught")
+			# The shop: buy, equip, sell.
+			var sp: Vector2 = load("res://scripts/world/layout.gd").shop_pos()
+			p.global_position = Vector3(sp.x - 1.5, 2.3, sp.y)
+			p.net_pos = p.global_position
+			p.aur = 500
+			p.srv_buy("bow")
+			var bi := _slot_of(p, "bow")
+			_check(bi >= 0 and p.aur == 500 - int(gd.ITEMS["bow"].price), "the Provisioner sells a bow")
+			if bi >= 0:
+				p.srv_equip(int(p.inv[bi].u))
+			_check(p.weapon_kind == "bow", "a bow from the bag can be drawn")
+			p.srv_sell(bi)
+			_check(_slot_of(p, "bow") == 0 or p.weapon_kind == "bow", "the weapon in hand can't be sold")
+			var si := _slot_of(p, "sword")
+			p.srv_equip(int(p.inv[si].u))
+			var before: int = p.aur
+			p.srv_sell(_slot_of(p, "bow"))
+			_check(_slot_of(p, "bow") < 0 and p.aur > before, "selling a bow pays out (%d Aur)" % (p.aur - before))
+			# Dropping: lands at your feet, not picked straight back up.
+			var pi := _slot_of(p, "potion")
+			p.srv_drop(pi)
+			_check(p.count_of("potion") == 0 and _loot_near(p.global_position) != null, "a dropped stack lies on the ground")
+			_bag_t = now
+			_bag_phase = 2
+		2:
+			if now - _bag_t < 3400:
+				return
+			_check(p.hp > _hp_low + p.max_hp * 0.3, "the draught healed (%d -> %d)" % [int(_hp_low), int(p.hp)])
+			_check(p.count_of("potion") == 0, "your own drop isn't picked straight back up")
+			# Into the Hollow through the archway behind the falls.
+			p.global_position = st.dungeon_door
+			p.net_pos = p.global_position
+			_world.on_interact(p, "hollow")
+			_check(dg.contains(p.global_position), "the archway leads into the Hollow")
+			_check(not _world.gates_open[0], "the Hall of Roots' gate starts sealed")
+			var n := 0
+			for m in _world.mobs():
+				if m.room == 0 and not m.dead:
+					m.contributors[p.peer_id] = 1.0
+					_world._kill(m, p)
+					n += 1
+			_check(n == 4, "the Hall of Roots holds 4 monsters (%d)" % n)
+			_bag_t = now
+			_bag_phase = 3
+		3:
+			if now - _bag_t < 800:
+				return
+			_check(_world.gates_open[0] and not _world.gates_open[1], "clearing the hall opens its gate, and only that one")
+			var boss_here := false
+			for m in _world.mobs():
+				if m.is_boss and m.room == 2 and dg.contains(m.global_position):
+					boss_here = true
+			_check(boss_here, "the Warden waits in the Hollow, not the open floor")
+			p.global_position = dg.ORIGIN + dg.EXIT
+			p.net_pos = p.global_position
+			_world.on_interact(p, "hollow_exit")
+			_check(not dg.contains(p.global_position) and p.global_position.distance_to(st.dungeon_door) < 8.0,
+				"the way back leads out by the spring")
+			p.hp = p.max_hp
+			p.global_position = Vector3(0, 2.3, 4)
+			p.net_pos = p.global_position
+			_step = 1

@@ -91,8 +91,8 @@ static func _material(src: Material, m: ArrayMesh, surf: int, box: AABB, part: S
 		mat.set_shader_parameter("tex", tex)
 		var key := mname.trim_suffix("_C")
 		if part.begins_with("Grass_Wheat"):
-			mat.set_shader_parameter("tint_dark", Color(0.62, 0.5, 0.22))
-			mat.set_shader_parameter("tint_light", Color(0.98, 0.86, 0.5))
+			mat.set_shader_parameter("tint_dark", Color(0.4, 0.33, 0.15))
+			mat.set_shader_parameter("tint_light", Color(0.8, 0.66, 0.34))
 		elif LEAVES.has(key):
 			mat.set_shader_parameter("tint_dark", LEAVES[key][0])
 			mat.set_shader_parameter("tint_light", LEAVES[key][1])

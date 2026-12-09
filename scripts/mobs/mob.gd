@@ -20,6 +20,8 @@ var state := "idle"
 var move_speed := 0.0            # ground speed in m/s (synced; drives the walk/run blend)
 var engaged := false
 var is_boss := false
+var room := -1                   # the boss dungeon's room this monster guards (-1: the open floor)
+var slot := -1                   # its entry in Dungeon.SPAWNS (server)
 var phase := 1                   # bosses enter phase 2 at half health
 
 # Server-only
@@ -73,6 +75,8 @@ func setup(data: Dictionary) -> void:
 	max_hp = def.hp
 	hp = max_hp
 	is_boss = def.get("boss", false)
+	room = int(data.get("room", -1))
+	slot = int(data.get("slot", -1))
 	spawn_pos = data.pos
 	position = data.pos
 	net_pos = data.pos

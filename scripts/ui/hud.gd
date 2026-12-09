@@ -1,19 +1,23 @@
 extends CanvasLayer
 ## In-game HUD in our holographic style: frosted white/silver panels, a slanted
-## segmented HP bar top-left, compass and zone status top-right, Art slots with
-## charge rings bottom-centre, banners, lock-on reticle, the Lens menu and the
-## death sequence.
+## segmented HP bar bottom-left, compass and zone status top-right, the hotbar
+## bottom-centre (see inventory.gd), what E would do, things picked up,
+## banners, lock-on reticle, the Lens menu, the bag and the death sequence.
 
 const LensMenu := preload("res://scripts/ui/lens.gd")
 const FloorMap := preload("res://scripts/ui/floor_map.gd")
 const DeathScreen := preload("res://scripts/ui/death_screen.gd")
+const BagUI := preload("res://scripts/ui/inventory.gd")
 
 var world: Node
 var canvas: Control
 var lens: Control
 var death: Control
 var map: Control
+var bag: Control
 var help_visible := true
+var _toasts: Array = []          # [{"text", "color", "id", "t"}]
+var _prompt := {}                # the interactable E would use now
 
 var _hp_ghost := 1.0
 var _hurt_flash := 0.0
@@ -35,6 +39,9 @@ func _ready() -> void:
 	lens = LensMenu.new()
 	lens.hud = self
 	add_child(lens)
+	bag = BagUI.new()
+	bag.hud = self
+	add_child(bag)
 	map = FloorMap.new()
 	map.hud = self
 	add_child(map)
@@ -70,19 +77,68 @@ func _process(delta: float) -> void:
 		if safe != _last_safe:
 			_last_safe = safe
 			banner("Entered Hearthstead  ·  Safe zone" if safe else "Leaving safe zone  ·  PvP active", 0 if safe else 3)
-		p.input_enabled = not lens.visible and not death.visible and not map.visible
+		p.input_enabled = not lens.visible and not death.visible and not map.visible and not bag.is_open
+		_prompt = _nearest_interactable(p)
 	else:
 		_had_player = false
+		_prompt = {}
+	for t in _toasts:
+		t.t = float(t.t) - delta
+	_toasts = _toasts.filter(func(t): return float(t.t) > 0.0)
 	canvas.queue_redraw()
+
+
+## The closest thing E would use, if any is in reach.
+func _nearest_interactable(p: Player) -> Dictionary:
+	if world == null or not world.has_method("interactables") or p.dead:
+		return {}
+	var best := {}
+	var bd := INF
+	for it: Dictionary in world.interactables():
+		var at: Vector3 = it.pos
+		var d := Vector2(p.global_position.x - at.x, p.global_position.z - at.z).length() if it.get("flat", false) \
+			else p.global_position.distance_to(at)
+		if d < float(it.r) and d < bd:
+			bd = d
+			best = it
+	return best
+
+
+func _interact() -> void:
+	var p := player()
+	if p == null or _prompt.is_empty():
+		return
+	if _prompt.what == "shop":
+		bag.toggle(true)
+	else:
+		p.ask("srv_interact", [str(_prompt.what)])
+
+
+func toast(text: String, col: Color, id := "") -> void:
+	_toasts.push_front({"text": text, "color": col, "id": id, "t": 4.0})
+	if _toasts.size() > 6:
+		_toasts.resize(6)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("lens") and player() and not death.visible:
+		bag.close()
 		lens.toggle()
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("inventory") and player() and not death.visible and not lens.visible and not map.visible:
+		bag.toggle(false)
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("interact") and player() and not death.visible and not lens.visible and not map.visible:
+		if bag.is_open and bag.shop:
+			bag.close()
+		elif not bag.is_open:
+			_interact()
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("release_mouse"):
 		if lens.visible:
 			lens.toggle()
+		elif bag.is_open:
+			bag.close()
 		else:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		get_viewport().set_input_as_handled()
@@ -118,6 +174,39 @@ func _on_feedback(kind: String, value: float, extra: String) -> void:
 			banner("Parry", 4)
 		"got_parried":
 			banner("Parried!", 3)
+		"loot":
+			if extra == "full":
+				toast("Your bag is full", GameData.UI_DANGER)
+				return
+			for part in extra.split(";"):
+				var bits := part.split(":")
+				if bits.size() < 3:
+					continue
+				if bits[0] == "aur":
+					toast("+%s Aur" % bits[1], GameData.UI_GOLD, "aur")
+				else:
+					var it := {"id": bits[0], "n": int(bits[1]), "r": int(bits[2])}
+					var n := int(bits[1])
+					toast(GameData.item_name(it) + (" x%d" % n if n > 1 else ""), GameData.rarity_color(it), bits[0])
+					if GameData.is_weapon_item(bits[0]) and int(bits[2]) >= 2:
+						banner("%s!" % GameData.item_name(it), 2)
+		"used":
+			toast(GameData.item_name({"id": extra}), Color(0.75, 1.0, 0.8), extra)
+		"shop":
+			if extra == "poor":
+				toast("Not enough Aur", GameData.UI_DANGER)
+			elif extra == "full":
+				toast("Your bag is full", GameData.UI_DANGER)
+			elif extra.begins_with("bought:"):
+				toast("Bought %s  ·  -%d Aur" % [GameData.item_name({"id": extra.substr(7)}), int(value)], GameData.UI_GOLD, extra.substr(7))
+			elif extra.begins_with("sold:"):
+				toast("Sold  ·  +%d Aur" % int(value), GameData.UI_GOLD, "aur")
+		"gate":
+			banner("The way into %s opens" % Dungeon.ROOM_NAMES[int(value) + 1], 4)
+		"zone":
+			banner("The Hollow", 3)
+		"spire":
+			banner("The way up is still being raised  ·  Floor 2 opens in a coming update", 4)
 
 
 # ---------------------------------------------------------------- drawing
@@ -127,16 +216,18 @@ func _draw_hud() -> void:
 	var size := canvas.size
 	var c := canvas
 	if p and not p.dead:
-		_draw_status(c, p)
+		_draw_status(c, p, size)
 		_draw_party(c, p)
 		# The floor map covers the middle of the screen: keep only the bars.
 		if not map.visible:
 			_draw_compass(c, p, size)
-			_draw_minimap(c, p, size)
-			_draw_arts(c, p, size)
+			if not Dungeon.contains(p.global_position):
+				_draw_minimap(c, p, size)
 			_draw_boss(c, p, size)
 			_draw_lock(c, p)
 			_draw_crosshair(c, p, size)
+			_draw_prompt(c, size)
+			_draw_toasts(c, size)
 			if help_visible:
 				_draw_help(c, size)
 	_draw_vignette(c, p, size)
@@ -176,20 +267,20 @@ func _slant(x: float, y: float, w: float, h: float, skew: float) -> PackedVector
 	return PackedVector2Array([Vector2(x + skew, y), Vector2(x + w + skew, y), Vector2(x + w, y + h), Vector2(x, y + h)])
 
 
-func _draw_status(c: Control, p: Player) -> void:
+func _draw_status(c: Control, p: Player, size: Vector2) -> void:
 	var x := 28.0
-	var y := 26.0
-	# Name plate
-	var plate := Rect2(x, y, 200, 44)
+	var base := size.y - 26.0
+	# Name plate with the Brand diamond
+	var plate := Rect2(x, base - 114, 236, 34)
 	c.draw_style_box(_panel_box(GameData.UI_PANEL, 10), plate)
-	c.draw_string(_font(), Vector2(x + 16, y + 30), p.entity_name, HORIZONTAL_ALIGNMENT_LEFT, 150, 24, GameData.UI_TEXT_DARK)
-	_draw_diamond(c, Vector2(x + 182, y + 22), 8.0, p.brand)
+	c.draw_string(_font(), Vector2(x + 14, plate.position.y + 25), p.entity_name, HORIZONTAL_ALIGNMENT_LEFT, 170, 22, GameData.UI_TEXT_DARK)
+	_draw_diamond(c, Vector2(x + 218, plate.position.y + 17), 7.5, p.brand)
 	# HP bar (slanted, segmented)
-	var bx := x + 212
-	var bw := 420.0
-	var bh := 24.0
-	var by := y + 6
-	var skew := 12.0
+	var bx := x
+	var bw := 330.0
+	var bh := 22.0
+	var by := base - 70.0
+	var skew := 10.0
 	c.draw_colored_polygon(_slant(bx - 4, by - 4, bw + 8, bh + 8, skew), Color(1, 1, 1, 0.55))
 	c.draw_colored_polygon(_slant(bx, by, bw, bh, skew), Color(0.08, 0.1, 0.14, 0.7))
 	var ratio := clampf(p.hp / maxf(p.max_hp, 1.0), 0.0, 1.0)
@@ -207,27 +298,63 @@ func _draw_status(c: Control, p: Player) -> void:
 		var sx := bx + bw * i / 10.0
 		c.draw_line(Vector2(sx + skew, by), Vector2(sx, by + bh), Color(0.05, 0.06, 0.1, 0.45), 2.0)
 	c.draw_polyline(_closed(_slant(bx, by, bw, bh, skew)), GameData.UI_LINE, 1.5)
-	c.draw_string(_font(), Vector2(bx + bw - 120, by + bh + 22), "%d / %d" % [ceili(p.hp), int(p.max_hp)],
-		HORIZONTAL_ALIGNMENT_RIGHT, 120, 20, Color(1, 1, 1, 0.95))
+	c.draw_string(_font(), Vector2(bx + bw - 128, by - 8), "%d / %d" % [ceili(p.hp), int(p.max_hp)],
+		HORIZONTAL_ALIGNMENT_RIGHT, 128, 19, Color(1, 1, 1, 0.95))
+	c.draw_string(_font(false), Vector2(bx + 4, by - 8), "HP", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.75))
 	# Stamina
-	var sy := by + bh + 8
+	var sy := by + bh + 6
 	var st := clampf(p.stamina / GameData.STAMINA_MAX, 0.0, 1.0)
 	c.draw_colored_polygon(_slant(bx, sy, bw * 0.62, 7, 3), Color(0.08, 0.1, 0.14, 0.55))
 	if st > 0.0:
 		c.draw_colored_polygon(_slant(bx, sy, bw * 0.62 * st, 7, 3 * minf(1.0, st * 8.0)), GameData.UI_ACCENT)
-	# Level + EXP tabs
-	var ty := y + 50
-	c.draw_style_box(_panel_box(GameData.UI_PANEL, 6), Rect2(x, ty, 62, 24))
-	c.draw_string(_font(), Vector2(x + 10, ty + 18), "LV %d" % p.level, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, GameData.UI_TEXT_DARK)
-	c.draw_style_box(_panel_box(GameData.UI_PANEL_DARK, 6), Rect2(x + 68, ty, 132, 24))
+	# Level + EXP
+	var ty := sy + 14
+	c.draw_style_box(_panel_box(GameData.UI_PANEL, 6), Rect2(x, ty, 58, 22))
+	c.draw_string(_font(), Vector2(x + 9, ty + 17), "LV %d" % p.level, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, GameData.UI_TEXT_DARK)
+	c.draw_style_box(_panel_box(GameData.UI_PANEL_DARK, 6), Rect2(x + 64, ty, 160, 22))
 	var need := GameData.xp_to_next(p.level)
 	var xr := clampf(float(p.xp) / float(need), 0.0, 1.0)
-	c.draw_rect(Rect2(x + 76, ty + 16, 116 * xr, 3), GameData.UI_GOLD)
-	c.draw_string(_font(false), Vector2(x + 76, ty + 14), "EXP %d / %d" % [p.xp, need], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1, 1, 1, 0.9))
+	c.draw_rect(Rect2(x + 72, ty + 15, 144 * xr, 3), GameData.UI_GOLD)
+	c.draw_string(_font(false), Vector2(x + 72, ty + 13), "EXP %d / %d" % [p.xp, need], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 1, 1, 0.9))
+	Icons.coin(c, Vector2(x + 240, ty + 11), 7.0)
+	c.draw_string(_font(), Vector2(x + 252, ty + 17), str(p.aur), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, GameData.UI_GOLD)
+
+
+## What E would do here, above the hotbar.
+func _draw_prompt(c: Control, size: Vector2) -> void:
+	if _prompt.is_empty() or bag.is_open:
+		return
+	var txt := str(_prompt.text)
+	var f := _font()
+	var w := f.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x + 64
+	var r := Rect2(size.x * 0.5 - w * 0.5, size.y - 160, w, 34)
+	c.draw_style_box(_panel_box(Color(0.08, 0.1, 0.14, 0.6), 17), r)
+	c.draw_style_box(_panel_box(GameData.UI_PANEL, 6), Rect2(r.position + Vector2(8, 5), Vector2(26, 24)))
+	c.draw_string(f, r.position + Vector2(8, 24), "E", HORIZONTAL_ALIGNMENT_CENTER, 26, 18, GameData.UI_TEXT_DARK)
+	c.draw_string(f, r.position + Vector2(44, 24), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(1, 1, 1, 0.95))
+
+
+## Things picked up, bought or used, stacked on the right.
+func _draw_toasts(c: Control, size: Vector2) -> void:
+	var y := size.y - 150.0
+	for t: Dictionary in _toasts:
+		var a := clampf(float(t.t) * 2.0, 0.0, 1.0)
+		var w := 290.0
+		var x := size.x - 28.0 - w + (1.0 - a) * 30.0
+		c.draw_style_box(_panel_box(Color(0.08, 0.1, 0.14, 0.55 * a), 8), Rect2(x, y - 26, w, 32))
+		var col: Color = t.color
+		col.a = a
+		var id := str(t.id)
+		if id == "aur":
+			Icons.coin(c, Vector2(x + 18, y - 10), 8.0)
+		elif id != "":
+			Icons.item(c, id, Vector2(x + 18, y - 10), 26.0, a)
+		c.draw_string(_font(), Vector2(x + 36, y - 3), str(t.text), HORIZONTAL_ALIGNMENT_LEFT, w - 44, 17, col)
+		y -= 38.0
 
 
 func _draw_party(c: Control, me: Player) -> void:
-	var y := 116.0
+	var y := 150.0
 	for p in world.players():
 		if p == me or p.dead:
 			continue
@@ -268,12 +395,15 @@ func _draw_compass(c: Control, p: Player, size: Vector2) -> void:
 			c.draw_line(Vector2(px, y + 10), Vector2(px, y + 22), Color(0.2, 0.24, 0.3, a * 0.6), 1.5)
 	# Waystone and arena markers on the strip
 	_compass_marker(c, p, Vector3.ZERO, heading, x, y, w, fov, GameData.UI_ACCENT)
-	_compass_marker(c, p, WorldBuilder.ARENA, heading, x, y, w, fov, Settlements.ACCENT)
+	_compass_marker(c, p, WorldBuilder.SPIRE, heading, x, y, w, fov, Settlements.ACCENT)
 	c.draw_colored_polygon(PackedVector2Array([Vector2(x + w * 0.5 - 6, y + 34), Vector2(x + w * 0.5 + 6, y + 34), Vector2(x + w * 0.5, y + 27)]), GameData.UI_TEXT_DARK)
 	# Zone status pill
 	var safe := Vector2(p.global_position.x, p.global_position.z).length() < GameData.SAFE_ZONE_RADIUS
 	var region := Layout.region_name(Vector2(p.global_position.x, p.global_position.z)).to_upper()
 	var txt := "FLOOR 1  ·  HEARTHSTEAD  ·  SAFE" if safe else "%s  ·  PVP ACTIVE" % region
+	if Dungeon.contains(p.global_position):
+		safe = false
+		txt = "THE HOLLOW  ·  %s" % Dungeon.room_name(p.global_position).to_upper()
 	var col := GameData.UI_ACCENT if safe else GameData.UI_DANGER
 	var pill := Rect2(size.x - 28 - 300, y + 42, 300, 26)
 	c.draw_style_box(_panel_box(Color(0.08, 0.1, 0.14, 0.55), 13), pill)
@@ -342,62 +472,6 @@ func _compass_marker(c: Control, p: Player, target: Vector3, heading: float, x: 
 	c.draw_colored_polygon(PackedVector2Array([Vector2(px, y + 2), Vector2(px + 5, y + 8), Vector2(px, y + 14), Vector2(px - 5, y + 8)]), col)
 
 
-func _draw_arts(c: Control, p: Player, size: Vector2) -> void:
-	var r := 30.0
-	var gap := 86.0
-	var cx := size.x * 0.5 - gap * 1.5
-	var cy := size.y - 70.0
-	c.draw_style_box(_panel_box(Color(0.08, 0.1, 0.14, 0.45), 30), Rect2(cx - r - 18, cy - r - 12, gap * 3 + r * 2 + 36, r * 2 + 44))
-	for i in 4:
-		var art: Dictionary = p.arts()[i]
-		var center := Vector2(cx + gap * i, cy)
-		var need: float = art.charge
-		var ch: float = p.art_charge[i] / need
-		var full := ch >= 0.999
-		var charging := p.charging_slot == i
-		var base := GameData.UI_PANEL
-		if charging:
-			base = Color(1, 1, 1, 0.92)
-		c.draw_circle(center, r, base)
-		c.draw_arc(center, r, 0, TAU, 48, GameData.UI_LINE, 1.5, true)
-		var ring_col := GameData.UI_GOLD if full else GameData.UI_ACCENT
-		if ch > 0.0:
-			c.draw_arc(center, r + 5, -PI / 2, -PI / 2 + TAU * clampf(ch, 0.0, 1.0), 48, ring_col, 4.0, true)
-		if full:
-			var pulse := 0.5 + 0.5 * sin(_time * 6.0 + i)
-			c.draw_arc(center, r + 10 + pulse * 3, 0, TAU, 48, Color(ring_col.r, ring_col.g, ring_col.b, 0.35 * pulse), 2.0, true)
-		var flash := p.art_flash(i)
-		if flash > 0.0:
-			c.draw_circle(center, r + 14 * (1.0 - flash / 0.6), Color(1, 1, 1, flash))
-		_draw_art_icon(c, i, center, GameData.UI_TEXT_DARK)
-		c.draw_string(_font(), Vector2(center.x - r - 2, center.y - r + 12), str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 16,
-			GameData.UI_TEXT_DARK if not charging else GameData.UI_ACCENT.darkened(0.3))
-		c.draw_string(_font(), Vector2(center.x - 60, center.y + r + 26), art.name, HORIZONTAL_ALIGNMENT_CENTER, 120, 14,
-			Color(1, 1, 1, 1.0 if full or charging else 0.75))
-
-
-## Small line-art icons for each Art (our own simple shapes).
-func _draw_art_icon(c: Control, i: int, ctr: Vector2, col: Color) -> void:
-	match i:
-		0:   # Rising Arc: upward arc + arrow
-			c.draw_arc(ctr + Vector2(-4, 8), 14, -PI * 0.9, -PI * 0.1, 16, col, 3.0, true)
-			c.draw_line(ctr + Vector2(9, -2), ctr + Vector2(12, -12), col, 3.0)
-		1:   # Lancer's Line: thrust arrow
-			c.draw_line(ctr + Vector2(-14, 8), ctr + Vector2(12, -8), col, 3.0)
-			c.draw_colored_polygon(PackedVector2Array([ctr + Vector2(15, -10), ctr + Vector2(5, -9), ctr + Vector2(11, -1)]), col)
-		2:   # Gale Wheel: spiral ring
-			c.draw_arc(ctr, 12, 0, TAU * 0.8, 20, col, 3.0, true)
-			c.draw_arc(ctr, 5, PI, PI + TAU * 0.7, 12, col, 2.0, true)
-		3:   # Starfall Cleave: star over a downward line
-			c.draw_line(ctr + Vector2(0, -4), ctr + Vector2(0, 14), col, 3.0)
-			var pts := PackedVector2Array()
-			for k in 10:
-				var a := -PI / 2 + k * PI / 5
-				var rr := 8.0 if k % 2 == 0 else 3.5
-				pts.append(ctr + Vector2(0, -8) + Vector2(cos(a), sin(a)) * rr)
-			c.draw_colored_polygon(pts, col)
-
-
 func _draw_boss(c: Control, p: Player, size: Vector2) -> void:
 	for m in world.mobs():
 		if not m.is_boss or m.dead or not m.engaged:
@@ -441,9 +515,9 @@ func _draw_help(c: Control, size: Vector2) -> void:
 	elif p and p.weapon_kind == "staff":
 		lmb = "LMB cast"
 	var lines := ["WASD move  ·  Space jump  ·  Shift tap dodge, hold sprint", lmb + "  ·  R special  ·  F block, tap to parry",
-		"Hold 1-4 charge Art, release when full  ·  Q / MMB lock on", "Tab the Lens  ·  M map  ·  Esc free mouse  ·  F1 hide help"]
-	var y := size.y - 24.0 - lines.size() * 20
-	c.draw_style_box(_panel_box(Color(0.08, 0.1, 0.14, 0.45), 10), Rect2(18, y - 20, 470, lines.size() * 20 + 12))
+		"1-8 hotbar: hold an Art to charge, release when full", "I bag  ·  E use  ·  Q lock on  ·  Tab Lens  ·  M map  ·  F1 hide"]
+	var y := 40.0
+	c.draw_style_box(_panel_box(Color(0.08, 0.1, 0.14, 0.4), 10), Rect2(18, y - 20, 430, lines.size() * 20 + 12))
 	for l in lines:
 		c.draw_string(_font(false), Vector2(28, y), l, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.75))
 		y += 20

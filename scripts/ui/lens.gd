@@ -3,7 +3,7 @@ extends Control
 ## (gold when selected) with a frosted panel sliding out beside it. The game
 ## keeps running while it is open, so opening it in the wilds is a risk.
 
-const ITEMS := ["Status", "Stats", "Equipment", "Arts", "Fallen", "Settings", "Leave"]
+const ITEMS := ["Status", "Stats", "Mastery", "Arts", "Fallen", "Settings", "Leave"]
 
 var hud: Node
 var selected := 0
@@ -14,7 +14,6 @@ var _leave_btn: Button
 var _sens: HSlider
 var _invert: CheckBox
 var _stat_buttons: Array[Button] = []
-var _weapon_buttons := {}
 
 
 func _ready() -> void:
@@ -57,16 +56,6 @@ func _ready() -> void:
 				pl.request_stat(k))
 		add_child(b)
 		_stat_buttons.append(b)
-	for w in GameData.WEAPON_ORDER:
-		var wb := Button.new()
-		wb.custom_minimum_size = Vector2(96, 32)
-		wb.add_theme_font_size_override("font_size", 15)
-		wb.pressed.connect(func():
-			var pl: Player = hud.player() if hud else null
-			if pl:
-				pl.request_weapon(w))
-		add_child(wb)
-		_weapon_buttons[w] = wb
 	_leave_btn = Button.new()
 	_leave_btn.text = "  Leave Shard  "
 	_leave_btn.custom_minimum_size = Vector2(220, 44)
@@ -94,15 +83,6 @@ func _process(delta: float) -> void:
 		var b := _stat_buttons[i]
 		b.visible = ITEMS[selected] == "Stats" and pl != null and pl.stat_points > 0
 		b.position = pr.position + Vector2(pr.size.x - 72, 128 + i * 66)
-	var wi := 0
-	for w in _weapon_buttons:
-		var wb: Button = _weapon_buttons[w]
-		wb.visible = ITEMS[selected] == "Equipment" and pl != null
-		wb.position = pr.position + Vector2(pr.size.x - 124, 112 + wi * 70)
-		var equipped: bool = pl != null and pl.weapon_kind == w
-		wb.text = "Equipped" if equipped else "Equip"
-		wb.disabled = equipped or (pl != null and pl.action != "")
-		wi += 1
 	queue_redraw()
 
 
@@ -200,16 +180,17 @@ func _draw() -> void:
 					var sg: Dictionary = GameData.SIGILS[p.sigil]
 					draw_string(f, Vector2(x, y + 14), "Sigil: %s" % sg.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, GameData.UI_GOLD.darkened(0.35))
 					draw_string(fr, Vector2(x, y + 34), sg.desc, HORIZONTAL_ALIGNMENT_LEFT, 360, 15, dark)
-		"Equipment":
+		"Mastery":
 			_draw_equipment(pr, a)
 		"Arts":
 			for i in 4:
 				var art: Dictionary = p.arts()[i] if p else GameData.arts("sword")[i]
-				draw_string(f, Vector2(x, y), "%d  %s" % [i + 1, art.name], HORIZONTAL_ALIGNMENT_LEFT, -1, 21, dark)
+				draw_string(f, Vector2(x, y), art.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 21, dark)
 				draw_string(fr, Vector2(x + 260, y), "%.1fs" % art.charge, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, GameData.UI_ACCENT.darkened(0.35))
 				draw_multiline_string(fr, Vector2(x + 22, y + 22), art.desc, HORIZONTAL_ALIGNMENT_LEFT, 340, 16, 2, dark.lightened(0.25))
 				y += 84
-			draw_string(fr, Vector2(x, y - 6), "Landing hits and parries also fill every Art.", HORIZONTAL_ALIGNMENT_LEFT, 360, 15, dark.lightened(0.3))
+			draw_string(fr, Vector2(x, y - 6), "Put Arts on the hotbar from the bag (I). Landing hits and parries fill every Art.",
+				HORIZONTAL_ALIGNMENT_LEFT, 360, 15, dark.lightened(0.3))
 		"Fallen":
 			draw_string(fr, Vector2(x, y), "Characters this account has lost:", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, dark.lightened(0.3))
 			y += 32
@@ -226,8 +207,8 @@ func _draw() -> void:
 
 
 func _draw_equipment(pr: Rect2, a: float) -> void:
-	# Weapons: any of them can be used, whatever the trait. Each one levels its
-	# own mastery as you land hits with it.
+	# Weapon mastery: every weapon levels up on its own as you land hits with
+	# it. Weapons themselves live in the bag (I) and are drawn from the hotbar.
 	var p: Player = hud.player() if hud else null
 	var f: Font = GameData.font_bold
 	var fr: Font = GameData.font_regular
@@ -255,7 +236,8 @@ func _draw_equipment(pr: Rect2, a: float) -> void:
 		draw_rect(bar, Color(0.6, 0.64, 0.7, 0.35 * a))
 		draw_rect(Rect2(bar.position, Vector2(bar.size.x * frac, bar.size.y)), Color(GameData.UI_ACCENT.r, GameData.UI_ACCENT.g, GameData.UI_ACCENT.b, a))
 		y += 70
-	draw_string(fr, Vector2(x, y + 6), "Armour slots arrive with gear drops.", HORIZONTAL_ALIGNMENT_LEFT, 360, 14, dark.lightened(0.35))
+	draw_string(fr, Vector2(x, y + 6), "Your weapons are in your bag (I): drag one to the hotbar to draw it with a key.",
+		HORIZONTAL_ALIGNMENT_LEFT, 360, 14, dark.lightened(0.35))
 
 
 func _icon(item: String, c: Vector2, col: Color) -> void:
@@ -266,7 +248,7 @@ func _icon(item: String, c: Vector2, col: Color) -> void:
 		"Status":   # person
 			draw_circle(c + Vector2(0, -6), 6, col)
 			draw_arc(c + Vector2(0, 12), 11, PI, TAU, 16, col, 3.0, true)
-		"Equipment":   #: chestplate outline
+		"Mastery":   #: chestplate outline
 			draw_polyline(PackedVector2Array([c + Vector2(-10, -10), c + Vector2(-4, -12), c + Vector2(0, -7), c + Vector2(4, -12),
 				c + Vector2(10, -10), c + Vector2(8, 10), c + Vector2(-8, 10), c + Vector2(-10, -10)]), col, 2.5)
 		"Arts":   #: sword

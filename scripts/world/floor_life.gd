@@ -43,6 +43,22 @@ func _stander(pos: Vector2, facing: float, clip: String, outfit := -1, weapon :=
 	_folk.append({"node": av, "type": "stand", "clip": clip, "started": false})
 
 
+## The Provisioner's name over their stall, so players can find the shop.
+func _shop_sign(at: Vector2) -> void:
+	var l := Label3D.new()
+	l.text = "Provisioner\nDraughts  ·  Weapons  ·  Buys your finds"
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.font = GameData.font_bold
+	l.font_size = 44
+	l.pixel_size = 0.005
+	l.outline_size = 10
+	l.outline_modulate = Color(0.05, 0.06, 0.1, 0.85)
+	l.modulate = GameData.UI_GOLD
+	l.position = Vector3(at.x, Terrain.at(at) + 3.1, at.y)
+	l.visibility_range_end = 40.0
+	add_child(l)
+
+
 func _walker(route: Array, loop: bool, speed := 1.3, carry := false) -> void:
 	var start := _rng.randi() % route.size()
 	var av := _person(route[start], 0.0)
@@ -62,7 +78,9 @@ func _market_and_guards() -> void:
 			continue
 		var a := PI * 0.125 + i * PI * 0.25
 		var dir := Vector2(cos(a), sin(a))
-		_stander(Layout.TOWN + dir * 13.0, _face(-dir), clips[k % clips.size()])
+		_stander(Layout.TOWN + dir * 12.4, _face(-dir), clips[k % clips.size()])
+		if i == 0:
+			_shop_sign(Layout.shop_pos())
 		k += 1
 	# Gate guards, facing out down the road.
 	for g in 4:
@@ -72,15 +90,26 @@ func _market_and_guards() -> void:
 		for sd in ([-1.0, 1.0] if g % 2 == 1 else [1.0]):
 			_stander(Layout.TOWN + dir * (Layout.TOWN_WALL - 3.4) + lat * (Settlements.GATE_HALF - 1.0) * float(sd), _face(dir),
 				"Idle_Loop", 2, "sword")
+	# The Keep's gate wardens.
+	for ga: float in [atan2(-86.0 - Layout.CASTLE.y, -226.0 - Layout.CASTLE.x), atan2(-140.0 - Layout.CASTLE.y, -290.0 - Layout.CASTLE.x)]:
+		var dir := Vector2(cos(ga), sin(ga))
+		var lat := Vector2(-dir.y, dir.x)
+		for sd: float in [-1.0, 1.0]:
+			_stander(Layout.CASTLE + dir * (Layout.CASTLE_R + 2.6) + lat * 3.0 * sd, _face(dir), "Idle_Loop", 2, "sword")
+	var yard: Array = []
+	for s2 in 12:
+		var a := TAU * s2 / 12.0
+		yard.append(Layout.CASTLE + Vector2(cos(a), sin(a)) * 24.0)
+	_walker(yard, true, 1.1)
 
 
 func _town_walkers() -> void:
 	# Round the ring street, both ways.
 	for w in 4:
 		var route: Array = []
-		var rr := Layout.RING_R + (1.2 if w % 2 == 0 else -1.2)
-		for s in 24:
-			var a := TAU * s / 24.0 * (1.0 if w % 2 == 0 else -1.0)
+		var rr := (Layout.RING_R if w < 2 else Layout.RING2_R) + (1.2 if w % 2 == 0 else -1.2)
+		for s in 32:
+			var a := TAU * s / 32.0 * (1.0 if w % 2 == 0 else -1.0)
 			route.append(Layout.TOWN + Vector2(cos(a), sin(a)) * rr)
 		_walker(route, true, 1.25, w == 1)
 	# Up and down the avenues.
@@ -88,18 +117,18 @@ func _town_walkers() -> void:
 		var a := g * PI * 0.5
 		var dir := Vector2(cos(a), sin(a))
 		var lat := Vector2(-dir.y, dir.x) * 1.4
-		_walker([Layout.TOWN + dir * 18.0 + lat, Layout.TOWN + dir * 35.0 + lat, Layout.TOWN + dir * 52.0 + lat], false, 1.3, g == 2)
+		_walker([Layout.TOWN + dir * 22.0 + lat, Layout.TOWN + dir * 45.0 + lat, Layout.TOWN + dir * 68.0 + lat, Layout.TOWN + dir * 90.0 + lat], false, 1.3, g == 2)
 	# Round the plaza between the stalls and the lamps.
 	for w in 2:
 		var route: Array = []
 		for s in 16:
 			var a := TAU * s / 16.0 * (1.0 if w == 0 else -1.0)
-			route.append(Layout.TOWN + Vector2(cos(a), sin(a)) * 14.6)
+			route.append(Layout.TOWN + Vector2(cos(a), sin(a)) * 17.6)
 		_walker(route, true, 1.1)
 
 
 func _chatters() -> void:
-	var spots := [Vector2(14.6, 0).rotated(0.4), Vector2(14.6, 0).rotated(2.9), Vector2(Layout.RING_R - 1.0, 0).rotated(4.1)]
+	var spots := [Vector2(17.6, 0).rotated(0.4), Vector2(17.6, 0).rotated(2.9), Vector2(Layout.RING_R - 1.0, 0).rotated(4.1), Vector2(Layout.RING2_R + 1.0, 0).rotated(1.2)]
 	for s in spots:
 		var c: Vector2 = Layout.TOWN + s
 		var d := Vector2(cos(_rng.randf() * TAU), sin(_rng.randf() * TAU))
@@ -108,7 +137,7 @@ func _chatters() -> void:
 
 
 func _villages() -> void:
-	for v in [[Layout.MILLBROOK, 2], [Layout.FERNHILL, 2], [Layout.PINEHOLLOW, 1]]:
+	for v in [[Layout.MILLBROOK, 2], [Layout.FERNHILL, 2], [Layout.PINEHOLLOW, 1], [Layout.MEREWICK, 3], [Layout.ASHFORD, 2], [Layout.HUNTERS_REST, 1]]:
 		var c: Vector2 = v[0]
 		var pts: Array = []
 		for path in Terrain.road_paths:
@@ -128,9 +157,10 @@ func _villages() -> void:
 			var p: Vector2 = (f[0] as Vector2) + l.rotated(deg_to_rad(f[2]))
 			_stander(p, _rng.randf() * TAU, jobs[(i + k) % jobs.size()], 1)
 	# Folk resting by Mirror Lake.
-	for k in 2:
-		var a := 2.6 + k * 0.25
-		var p := Layout.LAKE + Vector2(cos(a), sin(a)) * (Layout.LAKE_R + 3.5)
+	for k in 4:
+		var a := [0.4, 0.62, 2.9, 3.1][k] as float
+		var dir := Vector2(cos(a), sin(a))
+		var p := Layout.LAKE + dir * (Terrain.lake_radius(Layout.LAKE + dir) + 3.5)
 		_stander(p, _face(Layout.LAKE - p), "GroundSit_Idle_Loop")
 
 
@@ -166,9 +196,14 @@ func _animals() -> void:
 	_pasture(Layout.MILLBROOK + Vector2(-26, 8), ["cow", "cow", "cow", "horse"])
 	_pasture(Layout.FERNHILL + Vector2(-10, 36), ["horse", "horse", "donkey", "cow", "cow"])
 	_pasture(Layout.PINEHOLLOW + Vector2(18, 18), ["donkey"])
-	var wild := [["stag", Vector2(40, -250), 30.0], ["stag", Vector2(200, -120), 26.0], ["stag", Vector2(-60, 40), 30.0],
-		["stag", Vector2(190, 150), 24.0], ["fox", Vector2(-110, -150), 20.0], ["fox", Vector2(20, -230), 20.0],
-		["fox", Vector2(240, -170), 18.0], ["fox", Vector2(80, 100), 20.0]]
+	_pasture(Layout.ASHFORD + Vector2(24, -10), ["cow", "cow", "horse"])
+	_pasture(Layout.MEREWICK + Vector2(-20, 34), ["horse", "donkey", "cow"])
+	var wild := [["stag", Vector2(40, -200), 30.0], ["stag", Vector2(200, -200), 26.0], ["stag", Vector2(-180, 40), 30.0],
+		["stag", Vector2(190, 150), 24.0], ["stag", Vector2(-420, -300), 30.0], ["stag", Vector2(-700, -120), 26.0],
+		["stag", Vector2(-330, 420), 30.0], ["stag", Vector2(-560, 300), 26.0],
+		["fox", Vector2(-110, -150), 20.0], ["fox", Vector2(20, -230), 20.0], ["fox", Vector2(240, -170), 18.0],
+		["fox", Vector2(80, 100), 20.0], ["fox", Vector2(-300, -420), 20.0], ["fox", Vector2(-640, 120), 20.0],
+		["fox", Vector2(-200, 300), 20.0], ["fox", Vector2(-480, 30), 20.0]]
 	for w in wild:
 		_animal(w[0], w[1], w[2], true)
 

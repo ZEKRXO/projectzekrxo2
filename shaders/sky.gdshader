@@ -1,41 +1,86 @@
-// Anime-blue sky: deep blue overhead, a bright hazy horizon, soft painted
-// clouds, a warm sun with a glow, and a sea of cloud below the horizon
-// (the floor floats in the sky). No TIME, so the sky's light is baked once.
+// A daylight sky for the floating floor: deep blue overhead fading to a pale,
+// hazy horizon (Rayleigh-like), a bright halo round the sun (Mie forward
+// scattering) and a small sun disk that blooms; fair-weather cumulus lit
+// from the sun's side with grey, sky-tinted undersides and silver edges,
+// plus thin high cirrus. Below the horizon the haze over the cloud sea.
+// No TIME, so the sky's light is baked once into the ambient and
+// reflections.
 shader_type sky;
 
-uniform vec4 top : source_color = vec4(0.2, 0.44, 0.86, 1.0);
-uniform vec4 horizon : source_color = vec4(0.74, 0.86, 0.97, 1.0);
-uniform vec4 below : source_color = vec4(0.86, 0.91, 0.98, 1.0);
-uniform vec4 cloud_lit : source_color = vec4(1.0, 1.0, 1.0, 1.0);
-uniform vec4 cloud_shade : source_color = vec4(0.72, 0.8, 0.94, 1.0);
-uniform sampler2D noise_tex : repeat_enable, filter_linear_mipmap;
+uniform vec4 zenith : source_color = vec4(0.17, 0.38, 0.78, 1.0);
+uniform vec4 horizon : source_color = vec4(0.66, 0.78, 0.92, 1.0);
+uniform vec4 below : source_color = vec4(0.8, 0.86, 0.94, 1.0);
+uniform vec4 ground_bounce : source_color = vec4(0.3, 0.34, 0.28, 1.0);
+uniform float sky_energy = 1.0;
+uniform sampler2D cloud_noise : repeat_enable, filter_linear_mipmap;
+uniform sampler2D detail_noise : repeat_enable, filter_linear_mipmap;
+uniform float coverage = 0.5;
+uniform float cloud_scale = 0.15;
+
+float hg(float mu, float g) {
+	float g2 = g * g;
+	return (1.0 - g2) / (12.566 * pow(max(1.0 + g2 - 2.0 * g * mu, 1e-4), 1.5));
+}
+
+float cloud_density(vec2 uv) {
+	float n = texture(cloud_noise, uv).r;
+	float d = texture(detail_noise, uv * 3.7 + vec2(0.31, 0.77)).r;
+	return n * 0.78 + d * 0.22;
+}
 
 void sky() {
-	vec3 d = EYEDIR;
+	vec3 d = normalize(EYEDIR);
 	float h = d.y;
-	vec3 col = mix(horizon.rgb, top.rgb, pow(clamp(h, 0.0, 1.0), 0.55));
-	col = mix(col, below.rgb, smoothstep(0.0, -0.08, h));
-	if (h > 0.01) {
-		vec2 uv = d.xz / (h + 0.1);
-		float n = texture(noise_tex, uv * 0.11 + vec2(0.2, 0.6)).r * 0.65 + texture(noise_tex, uv * 0.33).r * 0.35;
-		float c = smoothstep(0.52, 0.72, n) * smoothstep(0.02, 0.2, h) * (1.0 - smoothstep(0.55, 0.9, h));
-		float rim = smoothstep(0.52, 0.62, n) - smoothstep(0.62, 0.8, n);
-		vec3 cc = mix(cloud_shade.rgb, cloud_lit.rgb, smoothstep(0.55, 0.8, n));
-		col = mix(col, cc, c * 0.9);
-		col += rim * c * 0.06;
-	} else {
-		vec2 uv = d.xz / (-h + 0.06);
-		float n = texture(noise_tex, uv * 0.08).r;
-		col = mix(col, mix(cloud_shade.rgb, cloud_lit.rgb, smoothstep(0.35, 0.7, n)), smoothstep(-0.01, -0.12, h) * 0.8);
+	vec3 sun = LIGHT0_ENABLED ? normalize(LIGHT0_DIRECTION) : vec3(0.0, 1.0, 0.0);
+	vec3 sun_col = LIGHT0_ENABLED ? LIGHT0_COLOR : vec3(1.0);
+	float mu = dot(d, sun);
+	float hu = clamp(h, 0.0, 1.0);
+
+	// Sky gradient: optical depth grows toward the horizon.
+	float t = pow(1.0 - hu, 4.0);
+	vec3 col = mix(zenith.rgb, horizon.rgb, t);
+	// Rayleigh phase: a little brighter towards and away from the sun.
+	col *= 0.9 + 0.18 * (1.0 + mu * mu);
+	// Warm forward scatter near the sun, strongest low down.
+	col += vec3(1.0, 0.86, 0.66) * hg(mu, 0.72) * 0.11 * (0.35 + 0.65 * t);
+	col += vec3(1.0, 0.92, 0.8) * hg(mu, 0.95) * 0.006;
+	// Below the horizon: the haze over the cloud sea.
+	col = mix(col, below.rgb, smoothstep(0.0, -0.06, h));
+
+	if (h > 0.0) {
+		// Cumulus on a flat layer far above.
+		vec2 uv = d.xz / (h + 0.035) * cloud_scale;
+		float dens = cloud_density(uv);
+		float cov = mix(0.62, 0.44, coverage);
+		float c = smoothstep(cov, cov + 0.16, dens);
+		// Toward the sun the cloud thickens: self-shadow from one step along it.
+		vec2 sun_step = normalize(sun.xz + vec2(1e-4)) * 0.012;
+		float dens_s = cloud_density(uv + sun_step);
+		float lit = clamp(1.0 - (dens_s - dens) * 6.0, 0.25, 1.25);
+		float thick = smoothstep(cov, cov + 0.35, dens);
+		vec3 base = mix(horizon.rgb * 0.95, zenith.rgb * 0.55 + vec3(0.32), 0.35) * 0.85;
+		vec3 top = sun_col * 1.05;
+		vec3 cloud = mix(base, top, clamp(lit * (1.0 - thick * 0.55), 0.0, 1.0));
+		cloud += sun_col * hg(mu, 0.6) * 0.5 * (1.0 - thick) * c;     // silver lining
+		// Far clouds sink into the horizon haze.
+		float fade = smoothstep(0.0, 0.18, h);
+		col = mix(col, cloud, c * fade * 0.95);
+		// Thin cirrus higher up.
+		vec2 uv2 = d.xz / (h + 0.08) * 0.09;
+		float ci = texture(detail_noise, vec2(uv2.x * 0.6, uv2.y * 2.4) + vec2(0.5, 0.2)).r;
+		ci = smoothstep(0.58, 0.82, ci) * smoothstep(0.05, 0.35, h) * (1.0 - c);
+		col = mix(col, vec3(0.94, 0.96, 1.0) * (0.9 + 0.2 * mu), ci * 0.28);
 	}
+
 	if (AT_CUBEMAP_PASS && h < 0.0) {
 		// The light that reaches the floor from below is the ground's
 		// bounce, not the bright cloud sea.
-		col = mix(horizon.rgb * 0.75, vec3(0.32, 0.38, 0.32), smoothstep(0.0, -0.35, h));
+		col = mix(horizon.rgb * 0.7, ground_bounce.rgb, smoothstep(0.0, -0.3, h));
 	}
-	if (LIGHT0_ENABLED) {
-		float sd = dot(d, LIGHT0_DIRECTION);
-		col += LIGHT0_COLOR * (smoothstep(0.9993, 0.9996, sd) * 3.0 + pow(max(sd, 0.0), 300.0) * 0.6 + pow(max(sd, 0.0), 12.0) * 0.12);
+	// The sun's disk (HDR, so it blooms) with a little limb darkening.
+	float disk = smoothstep(0.99993, 0.99996, mu);
+	if (!AT_CUBEMAP_PASS) {
+		col += sun_col * disk * 28.0 * (0.75 + 0.25 * smoothstep(0.99993, 0.99999, mu));
 	}
-	COLOR = col;
+	COLOR = col * sky_energy;
 }

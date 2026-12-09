@@ -18,9 +18,10 @@ const TYPES := {
 	"hall": [8, 10, 2, "UnevenBrick", "Plaster", "Roof_RoundTiles_8x10"],
 }
 
+## Roof colours, kept to weathered clay, slate and moss tones.
 const ROOFS := {
-	"red": [Color(1, 1, 1), 0.0], "slate": [Color(0.36, 0.46, 0.62), 0.85], "moss": [Color(0.42, 0.52, 0.34), 0.8],
-	"umber": [Color(0.56, 0.36, 0.26), 0.8], "plum": [Color(0.52, 0.36, 0.5), 0.8],
+	"red": [Color(0.62, 0.33, 0.25), 0.55], "slate": [Color(0.33, 0.37, 0.43), 0.85], "moss": [Color(0.4, 0.46, 0.32), 0.8],
+	"umber": [Color(0.5, 0.34, 0.26), 0.8], "plum": [Color(0.42, 0.33, 0.36), 0.8],
 }
 const WALLS := {
 	"cream": Color(1, 1, 1), "rose": Color(1.0, 0.9, 0.88), "sky": Color(0.9, 0.95, 1.0), "honey": Color(1.0, 0.94, 0.78),
@@ -42,7 +43,7 @@ static func get_mesh(type: String, roof := "red", wall := "cream") -> ArrayMesh:
 	for i in m.get_surface_count():
 		var mat := m.surface_get_material(i)
 		var n := String(mat.get_meta("kit_name", "")) if mat else ""
-		if n == "MI_RoundTiles" and roof != "red":
+		if n == "MI_RoundTiles":
 			m.surface_set_material(i, Kit.tinted(n, ROOFS[roof][0], ROOFS[roof][1]))
 		elif n == "MI_Plaster" and wall != "cream":
 			m.surface_set_material(i, Kit.tinted(n, Color.WHITE, 0.0, WALLS[wall]))

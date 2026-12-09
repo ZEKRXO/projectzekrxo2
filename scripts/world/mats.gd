@@ -27,11 +27,18 @@ static func toon(color: Color, outline := true, outline_thickness := 0.012, emis
 	return m
 
 
-## Shared material for static props (one per colour) so the world batches well.
-static func prop(color: Color, outline := true, thickness := 0.03) -> ShaderMaterial:
-	var key := "%s_%s_%s" % [color.to_html(), outline, thickness]
+## Shared material for static props in the world (one per colour) so the
+## world batches well: physically lit like the rest of the world (the cel
+## look is kept for characters and creatures). `outline` and `thickness`
+## are ignored.
+static func prop(color: Color, _outline := true, _thickness := 0.03, rough := 0.8) -> StandardMaterial3D:
+	var key := "prop_%s_%.2f" % [color.to_html(), rough]
 	if not _cache.has(key):
-		_cache[key] = toon(color, outline, thickness, Color(0, 0, 0), 0.12)
+		var m := StandardMaterial3D.new()
+		m.albedo_color = color
+		m.roughness = rough
+		m.metallic_specular = 0.35
+		_cache[key] = m
 	return _cache[key]
 
 
