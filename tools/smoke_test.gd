@@ -1,7 +1,8 @@
 extends SceneTree
 ## Headless smoke test: godot --headless --path . --script res://tools/smoke_test.gd
-## Hosts a Shard, spawns a character, fights an Ashen Husk to the death, then
-## lets one kill the player and checks that permadeath wiped the character.
+## Hosts a Shard, spawns a character, fights a Tusked Boar to the death, lets
+## the monster AI attack, then lets a boar kill the player and checks that
+## permadeath wiped the character.
 
 var _frame := 0
 var _step := 0
@@ -13,6 +14,10 @@ var _rain_husk: Node = null
 var _rain_hp := 0.0
 var _after_specials := false
 var _p_saved: Node = null
+var _ai_t0 := 0
+var _ai_hp := 0.0
+var _ai_max := 0.0
+var _ai_seen := {}
 
 
 func _initialize() -> void:
@@ -37,9 +42,9 @@ func _check(cond: bool, what: String) -> void:
 		print("[smoke] FAIL ", what)
 
 
-func _live_husk() -> Node:
+func _live_husk(kind := "boar") -> Node:
 	for m in _world.mobs():
-		if m.kind == "husk" and not m.dead:
+		if m.kind == kind and not m.dead:
 			return m
 	return null
 
@@ -74,7 +79,7 @@ func _ranged_and_specials(p) -> void:
 	_world.resolve_attack(p, gd.attack_def("bow", "l0"), 0, h.chest_point())
 	_check(_world._projectiles.size() == 1, "bow shot launches an arrow")
 	_fly(0.6)
-	_check(h.hp < before or h.dead, "arrow hits a husk 9 m away")
+	_check(h.hp < before or h.dead, "arrow hits a boar 9 m away")
 	_check(_world._projectiles.is_empty(), "arrow is gone after hitting")
 	_world.resolve_attack(p, gd.attack_def("bow", "sp"), 0, Vector3.ZERO)
 	_check(_world._projectiles.size() == 3, "Tri-Shot looses three arrows")
@@ -107,16 +112,15 @@ func _ranged_and_specials(p) -> void:
 
 func _parry_and_death(p) -> void:
 	# Parry: a single-hit mob attack against a parrying player does nothing.
-	var husk2 = null
-	for m in _world.mobs():
-		if m.kind == "husk" and not m.dead:
-			husk2 = m
-			break
+	var husk2 = _live_husk("boar")
 	p.global_position = husk2.global_position + husk2.forward() * 1.5
 	p.facing = husk2.facing + PI
 	p.guard = 2
 	var hpb: float = p.hp
 	var atks: Dictionary = husk2.def.attacks
+	atks = atks.duplicate()
+	atks["slash"] = atks["gore"]
+	atks["flurry"] = root.get_node("GameData").MOBS["wolf"].attacks["frenzy"]
 	_world.resolve_attack(husk2, atks["slash"])
 	_check(is_equal_approx(p.hp, hpb), "parry negates a single hit")
 	_world.resolve_attack(husk2, atks["flurry"])
@@ -124,7 +128,7 @@ func _parry_and_death(p) -> void:
 	p.guard = 1
 	var hpc: float = p.hp
 	_world.resolve_attack(husk2, atks["slash"])
-	_check(p.hp < hpc and p.hp > hpc - 30.0 * 0.5, "block reduces damage")
+	_check(p.hp < hpc and p.hp > hpc - float(atks["slash"].damage) * 0.5, "block reduces damage")
 	p.guard = 0
 	p.iframes = true
 	var hpd: float = p.hp
@@ -159,17 +163,17 @@ func _process(_delta: float) -> bool:
 				var ps: Array = _world.players()
 				_check(ps.size() == 1, "player spawned")
 				_check(_world.mobs().size() >= 9, "mobs spawned (%d)" % _world.mobs().size())
-				_step = 1
+				var kinds := {}
+				for m in _world.mobs():
+					kinds[m.kind] = true
+				_check(kinds.size() >= 6, "monster kinds out in the world: %s" % ", ".join(kinds.keys()))
+				_step = 7
 		1:
 			if _after_specials:
 				_parry_and_death(_world.players()[0])
 				return false
 			var p = _world.players()[0]
-			var husk = null
-			for m in _world.mobs():
-				if m.kind == "husk":
-					husk = m
-					break
+			var husk = _live_husk("boar")
 			# Put the player outside town, facing the husk, and swing until it dies.
 			p.global_position = husk.global_position + Vector3(0, 0, 1.6)
 			p.net_pos = p.global_position
@@ -180,15 +184,27 @@ func _process(_delta: float) -> bool:
 			while not husk.dead and swings < 60:
 				_world.resolve_attack(p, root.get_node("GameData").attack_def("sword", "sp"))
 				swings += 1
-			_check(husk.hp < hp0, "player damages husk")
-			_check(husk.dead, "husk dies after %d heavy hits" % swings)
+			_check(husk.hp < hp0, "player damages a boar")
+			_check(husk.dead, "boar dies after %d heavy hits" % swings)
 			_check(p.xp > 0 or p.level > 1, "xp awarded (%d)" % p.xp)
 			var gd := root.get_node("GameData")
-			for w in ["sword", "dagger", "greatsword"]:
+			var moves_s: Script = load("res://scripts/combat/moves.gd")
+			var mob_s: Script = load("res://scripts/mobs/mob.gd")
+			for w in gd.WEAPON_ORDER:
 				var ok := true
-				for k in ["l0", "l1", "l2", "l3", "l4", "sp", "a0", "a1", "a2", "a3"]:
-					ok = ok and not gd.attack_def(w, k).is_empty()
-				_check(ok, "%s has a 5-hit combo, R attack and 4 Arts" % w)
+				var keys := ["sp", "a0", "a1", "a2", "a3"]
+				for i in (gd.WEAPONS[w].light as Array).size():
+					keys.append("l%d" % i)
+				for k in keys:
+					ok = ok and not gd.attack_def(w, k).is_empty() and not moves_s.timeline(w, k).is_empty()
+				_check(ok, "%s has a combo, R attack and 4 Arts with timelines" % w)
+			var mob_ok := true
+			for mk in gd.MOBS:
+				for ak in gd.MOBS[mk].attacks:
+					var tl: Dictionary = mob_s.timeline(mk, ak)
+					var a: Dictionary = gd.MOBS[mk].attacks[ak]
+					mob_ok = mob_ok and float(tl.end) > 0.3 and (not (tl.hits as Array).is_empty() or a.has("charge"))
+			_check(mob_ok, "every monster attack has a wind-up and a hit (or a charge)")
 			_check(p.trait_id == "monster_hunter" and p.damage_mult({}, husk) > 1.19, "trait boosts damage vs mobs")
 			# Stat points: level up and spend one on VIT
 			_world._give_xp(p, 200)
@@ -209,6 +225,30 @@ func _process(_delta: float) -> bool:
 			_check(int(p.mastery.get("sword", 0)) > 0, "sword hits build sword mastery (%d xp)" % int(p.mastery.get("sword", 0)))
 			_ranged_and_specials(p)
 
+		7:
+			# Walk into a wolf den and let the AI do its thing for a few seconds.
+			var p = _world.players()[0]
+			var wolf = _live_husk("wolf")
+			if _ai_t0 == 0:
+				_ai_t0 = Time.get_ticks_msec()
+				_ai_max = p.max_hp
+				p.max_hp = 5000.0
+				p.hp = 5000.0
+				_ai_hp = p.hp
+				p.global_position = wolf.global_position + wolf.forward() * 3.0 + Vector3(0, 0.3, 0)
+				p.net_pos = p.global_position
+			else:
+				for m in _world.mobs():
+					if m.state in ["attack", "charge", "circle"]:
+						_ai_seen[m.kind + ":" + m.state] = true
+				if Time.get_ticks_msec() - _ai_t0 > 4500:
+					_check(p.hp < _ai_hp, "wolves attack a player in their den (%d damage)" % int(_ai_hp - p.hp))
+					_check(_ai_seen.size() > 0, "monster AI states seen: %s" % ", ".join(_ai_seen.keys()))
+					p.max_hp = _ai_max
+					p.hp = _ai_max
+					p.global_position = Vector3(0, 0.3, 4)
+					p.net_pos = p.global_position
+					_step = 1
 		5:
 			# Arrow Rain pulses land over the next second or so.
 			if Time.get_ticks_msec() - _t3 > 1800:

@@ -134,6 +134,15 @@ func build(look_in: Dictionary, weapon := "", dual_wield := false) -> void:
 	set_weapon(weapon, dual_wield)
 
 
+## Characters draw on render layer 2, so ground decals (attack warnings)
+## don't paint onto bodies.
+static func char_layers(n: Node) -> void:
+	if n is VisualInstance3D:
+		(n as VisualInstance3D).layers = 2
+	for c in n.get_children():
+		char_layers(c)
+
+
 ## Load the body and its animation tree (again only when the body type changes).
 func _make_body(bt: String) -> void:
 	body_type = bt
@@ -656,6 +665,7 @@ func set_weapon(kind: String, dual_wield := false) -> void:
 			_weapon_r = _make_blade(_hand_r, _grip_r, kind)
 			if dual:
 				_weapon_l = _make_blade(_hand_l, _grip_l, kind)
+	char_layers.call_deferred(self)
 
 
 func _make_blade(hand: Node3D, grip: Transform3D, kind: String) -> Node3D:

@@ -127,7 +127,7 @@ void fragment() {
 	ALBEDO = col;
 	ROUGHNESS = 1.0;
 	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
-	float rim = pow(1.0 - ndv, 4.0);
+	float rim = pow(clamp(1.0 - ndv, 0.0, 1.0), 4.0);
 	EMISSION = emission.rgb + glow_add + rim_color.rgb * col * rim * rim_strength + vec3(flash);
 	if (glow > 0.0) {
 		EMISSION += glow_color.rgb * glow * (0.25 + 1.4 * rim);

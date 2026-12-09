@@ -893,3 +893,121 @@ static func meteor(parent: Node, pos: Vector3, radius: float, delay: float, colo
 		explosion(parent, pos, radius, color)
 		Sfx.play("explosion", pos, 4.0))
 	t2.tween_callback(star.queue_free)
+
+
+static func rocks_at(parent: Node, at: Vector3, count: int, s: float) -> void:
+	_rocks(parent, at, count, s)
+
+
+# ---------------------------------------------------------------- telegraphs
+# Monster wind-ups draw where they will land: a disc, a ring with a safe
+# centre, or a lane. They are decals, so they hug slopes and steps. The rim
+# shows at once; the fill grows until the moment of impact, then flashes.
+
+static var _danger_tex := {}
+
+
+static func _danger(shape: String, inner := 0.0) -> Texture2D:
+	var key := "%s%.2f" % [shape, inner]
+	if _danger_tex.has(key):
+		return _danger_tex[key]
+	var n := 128
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var u := (float(x) + 0.5) / float(n) * 2.0 - 1.0
+			var v := (float(y) + 0.5) / float(n) * 2.0 - 1.0
+			var a := 0.0
+			match shape:
+				"disc":
+					var d := Vector2(u, v).length()
+					a = (1.0 - smoothstep(0.9, 1.0, d)) * (0.55 + 0.45 * d * d)
+				"rim":
+					var d := Vector2(u, v).length()
+					a = smoothstep(0.86, 0.93, d) * (1.0 - smoothstep(0.96, 1.0, d))
+					if inner > 0.0:
+						a = maxf(a, smoothstep(inner - 0.05, inner, d) * (1.0 - smoothstep(inner + 0.02, inner + 0.07, d)))
+				"band":
+					var d := Vector2(u, v).length()
+					a = smoothstep(inner, inner + 0.04, d) * (1.0 - smoothstep(0.94, 1.0, d)) * (0.6 + 0.4 * d)
+				"lane":
+					var e := absf(u)
+					a = (1.0 - smoothstep(0.86, 1.0, e)) * (0.55 + 0.45 * e * e)
+				"lane_rim":
+					var e := absf(u)
+					a = smoothstep(0.82, 0.9, e) * (1.0 - smoothstep(0.95, 1.0, e))
+					var tip := absf(v)
+					a = maxf(a, smoothstep(0.93, 0.97, tip) * (1.0 - smoothstep(0.985, 1.0, tip)))
+			var ca := clampf(a, 0.0, 1.0)
+			img.set_pixel(x, y, Color(ca, ca, ca, ca))   # premultiplied: no glow outside the shape
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	_danger_tex[key] = tex
+	return tex
+
+
+static func _decal(parent: Node, tex: Texture2D, color: Color, size: Vector3, xf: Transform3D, glow := 1.2) -> Decal:
+	var d := Decal.new()
+	d.texture_albedo = tex
+	d.texture_emission = tex
+	d.emission_energy = glow
+	d.modulate = color
+	d.size = size
+	d.upper_fade = 0.4
+	d.lower_fade = 0.4
+	d.cull_mask = 1
+	parent.add_child(d)
+	d.global_transform = xf
+	return d
+
+
+static func _fade_out(d: Decal, delay: float, flash := true) -> void:
+	var tw := d.create_tween()
+	tw.tween_interval(delay)
+	if flash:
+		tw.tween_property(d, "emission_energy", 3.0, 0.05)
+	tw.tween_property(d, "modulate:a", 0.0, 0.3)
+	tw.tween_callback(d.queue_free)
+
+
+## Filled disc of `radius` that fills in over `life` seconds.
+static func danger_circle(parent: Node, pos: Vector3, radius: float, life: float, color: Color) -> void:
+	var xf := Transform3D(Basis.IDENTITY, pos + Vector3(0, 0.2, 0))
+	var c := Color(color.r, color.g, color.b, 0.85)
+	var rim := _decal(parent, _danger("rim"), c, Vector3(radius * 2.0, 2.0, radius * 2.0), xf)
+	var fill := _decal(parent, _danger("disc"), Color(color.r, color.g, color.b, 0.45), Vector3(0.2, 2.0, 0.2), xf, 0.8)
+	var tw := fill.create_tween()
+	tw.tween_property(fill, "size", Vector3(radius * 2.0, 2.0, radius * 2.0), maxf(life, 0.05)).set_ease(Tween.EASE_IN)
+	_fade_out(rim, life)
+	_fade_out(fill, life)
+
+
+## Ring between inner and outer radius (the centre is safe).
+static func danger_ring(parent: Node, pos: Vector3, inner: float, outer: float, life: float, color: Color) -> void:
+	var xf := Transform3D(Basis.IDENTITY, pos + Vector3(0, 0.2, 0))
+	var k := clampf(inner / maxf(outer, 0.01), 0.0, 0.95)
+	var size := Vector3(outer * 2.0, 2.4, outer * 2.0)
+	var rim := _decal(parent, _danger("rim", snappedf(k, 0.05)), Color(color.r, color.g, color.b, 0.85), size, xf)
+	var band := _decal(parent, _danger("band", snappedf(k, 0.05)), Color(color.r, color.g, color.b, 0.0), size, xf, 0.8)
+	var tw := band.create_tween()
+	tw.tween_property(band, "modulate:a", 0.5, maxf(life, 0.05)).set_ease(Tween.EASE_IN)
+	_fade_out(rim, life)
+	_fade_out(band, life)
+
+
+## A lane from `from` along `dir`: where a charge will run.
+static func danger_lane(parent: Node, from: Vector3, dir: Vector3, length: float, width: float, life: float, color: Color) -> void:
+	if dir.length() < 0.01:
+		return
+	var b := Basis.looking_at(dir, Vector3.UP)
+	var xf := Transform3D(b, from + dir * length * 0.5 + Vector3(0, 0.2, 0))
+	var rim := _decal(parent, _danger("lane_rim"), Color(color.r, color.g, color.b, 0.85), Vector3(width, 2.4, length), xf)
+	var fill := _decal(parent, _danger("lane"), Color(color.r, color.g, color.b, 0.45), Vector3(width, 2.4, 0.1),
+		Transform3D(b, from + Vector3(0, 0.2, 0)), 0.8)
+	var tw := fill.create_tween()
+	tw.tween_method(func(k: float):
+		if is_instance_valid(fill):
+			fill.size = Vector3(width, 2.4, maxf(length * k, 0.1))
+			fill.global_position = from + dir * length * k * 0.5 + Vector3(0, 0.2, 0), 0.0, 1.0, maxf(life, 0.05))
+	_fade_out(rim, life, false)
+	_fade_out(fill, life, false)

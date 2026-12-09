@@ -2,9 +2,10 @@ extends SceneTree
 ## Combat contact sheet: hosts a Shard, puts a player with a weapon next to a
 ## frozen mob, runs a scripted input sequence and grabs frames at a fixed step
 ## from a side camera, so a combo can be judged frame by frame.
-##   gview.sh . res://tools/shots/combat_shot.gd -- <out.png> <weapon> <script> <frames> <step_s> [side|back|front]
+##   gview.sh . res://tools/shots/combat_shot.gd -- <out.png> <weapon> <script> <frames> <step_s> [side|back|front] [mob kind] [mob distance]
 ## script: comma list of time:command, commands: light, special, art0..art3,
-## dodge, draw (hold the bow), release, block, unblock.
+## dodge, draw (hold the bow), release, block, unblock, and m=<attack> to make
+## the mob (facing the player) start one of its attacks.
 ##   e.g. "0:light,0.45:light,0.9:light"   (use --fixed-fps 60 for exact timing)
 
 const CELL := Vector2i(480, 400)
@@ -23,6 +24,8 @@ var _next_shot := 0.0
 var _shots: Array[Image] = []
 var _view := "side"
 var _out := ""
+var _mob_kind := ""
+var _mob_dist := 2.4
 
 
 func _process(delta: float) -> bool:
@@ -39,6 +42,8 @@ func _process(delta: float) -> bool:
 		_frames = int(args[3])
 		_step = float(args[4])
 		_view = args[5] if args.size() > 5 else "side"
+		_mob_kind = args[6] if args.size() > 6 else ""
+		_mob_dist = float(args[7]) if args.size() > 7 else 2.4
 		var profile := root.get_node("Profile")
 		profile.path = "user://profile_combat_shot.json"
 		profile.character = {}
@@ -64,15 +69,15 @@ func _process(delta: float) -> bool:
 			grass.visible = false
 		_p = w.players()[0]
 		for m in w.mobs():
-			if not m.is_boss:
+			if (_mob_kind == "" and not m.is_boss) or m.kind == _mob_kind:
 				_mob = m
 				break
 		var base := Vector3(30, 0, -60)
 		var gy := _ground(w, base)
 		base.y = gy
-		_mob.global_position = base + Vector3(0, 0.1, -2.4)
+		_mob.global_position = base + Vector3(0, 0.1, -_mob_dist)
 		_mob.spawn_pos = _mob.global_position
-		_mob.facing = 0.0
+		_mob.facing = PI if _mob_kind != "" else 0.0
 		_mob.rotation = Vector3.ZERO
 		_mob.set_physics_process(false)
 		_mob.hp = 99999.0
@@ -119,6 +124,11 @@ func _process(delta: float) -> bool:
 
 
 func _run(cmd: String) -> void:
+	if cmd.begins_with("m="):
+		_mob.set_physics_process(true)
+		_mob.target = _p
+		_mob._begin_attack(cmd.substr(2))
+		return
 	match cmd:
 		"light":
 			_p._queue("light")

@@ -12,19 +12,21 @@ extends Node3D
 
 const LIB := "b"
 const KINDS := {
-	"boar": {"scene": "res://assets/models/beasts/Bull.glb", "height": 1.05, "length_scale": 0.92,
-		"colors": {"Main": Color(0.29, 0.2, 0.15), "Main_Light": Color(0.45, 0.33, 0.24), "Hooves": Color(0.16, 0.12, 0.1),
-			"Muzzle": Color(0.55, 0.36, 0.33), "Eye_Black": Color(0.05, 0.03, 0.03), "Eye_White": Color(0.95, 0.9, 0.85)},
-		"hide": ["Horns"], "extras": "boar",
-		"loco": {"idle": "Idle", "walk": "Walk", "run": "Gallop"}, "walk_speed": 1.3, "run_speed": 6.5},
+	"boar": {"scene": "res://assets/models/beasts/Boar.glb", "height": 1.05,
+		"colors": {"Hide": Color(0.3, 0.22, 0.17), "Hooves": Color(0.12, 0.1, 0.09), "Snout": Color(0.42, 0.28, 0.25),
+			"Tusk": Color(0.93, 0.89, 0.78), "Mane": Color(0.13, 0.1, 0.09), "Eye": Color(0.9, 0.3, 0.12)},
+		"glow": ["Eye"], "clips": {"hurt": "HitReact", "roar": "Roar"},
+		"loco": {"idle": "Idle", "walk": "Walk", "run": "Run"}, "walk_speed": 1.2, "run_speed": 5.5},
 	"wolf": {"scene": "res://assets/models/beasts/Wolf.glb", "height": 0.95,
 		"colors": {"Main": Color(0.34, 0.35, 0.38), "Main_Light": Color(0.7, 0.71, 0.72), "Nose": Color(0.06, 0.06, 0.07),
 			"Eyes_Black": Color(0.95, 0.7, 0.25)},
+		"glow": ["Eyes_Black"], "clips": {"hurt": "Idle_HitReact1"},
 		"loco": {"idle": "Idle", "walk": "Walk", "run": "Gallop"}, "walk_speed": 1.4, "run_speed": 7.5},
 	"warden": {"scene": "res://assets/models/beasts/Stag.glb", "height": 4.6,
 		"colors": {"Material": Color(0.22, 0.24, 0.28), "Material.001": Color(0.16, 0.95, 0.85), "Material.003": Color(0.4, 0.42, 0.46),
 			"Material.010": Color(0.12, 0.12, 0.15), "Material.011": Color(0.6, 1.0, 0.95)},
 		"glow": ["Material.001", "Material.011"], "extras": "warden",
+		"clips": {"hurt": "Idle_HitReact1", "roar": "Jump_toIdle"},
 		"loco": {"idle": "Idle", "walk": "Walk", "run": "Gallop"}, "walk_speed": 3.2, "run_speed": 9.0},
 	"stag": {"scene": "res://assets/models/beasts/Stag.glb", "height": 1.9,
 		"loco": {"idle": "Idle", "walk": "Walk", "run": "Gallop"}, "walk_speed": 1.4, "run_speed": 8.0},
@@ -37,9 +39,14 @@ const KINDS := {
 	"donkey": {"scene": "res://assets/models/beasts/Donkey.glb", "height": 1.3,
 		"loco": {"idle": "Idle", "walk": "Walk", "run": "Gallop"}, "walk_speed": 1.2, "run_speed": 5.5},
 	"slime": {"scene": "res://assets/models/beasts/blob/GreenBlob.gltf", "height": 0.85, "blob": true,
+		"clips": {"hurt": "HitRecieve"},
 		"loco": {"idle": "Idle", "walk": "Walk", "run": "Walk"}, "walk_speed": 1.6, "run_speed": 3.2},
 	"spiky_slime": {"scene": "res://assets/models/beasts/blob/GreenSpikyBlob.gltf", "height": 1.0, "blob": true,
+		"clips": {"hurt": "HitRecieve"},
 		"loco": {"idle": "Idle", "walk": "Walk", "run": "Walk"}, "walk_speed": 1.6, "run_speed": 3.2},
+	"sporecap": {"scene": "res://assets/models/beasts/blob/Mushnub.gltf", "height": 1.1, "blob": true,
+		"clips": {"hurt": "HitRecieve"},
+		"loco": {"idle": "Idle", "walk": "Walk", "run": "Walk"}, "walk_speed": 1.2, "run_speed": 2.6},
 }
 
 static var _scale_cache := {}
@@ -97,6 +104,7 @@ func build(kind_name: String) -> void:
 	if kdef.has("length_scale"):
 		scene.scale.z *= float(kdef.length_scale)
 	_restyle(scene)
+	Avatar.char_layers(scene)
 	if kdef.get("extras", "") == "boar":
 		_boar_extras()
 	elif kdef.get("extras", "") == "warden":
@@ -276,7 +284,7 @@ func _build_tree(scene: Node3D, ap: AnimationPlayer) -> void:
 			for an in src.get_animation_list():
 				var clean := String(an).get_slice("|", String(an).get_slice_count("|") - 1)
 				var a := src.get_animation(an).duplicate() as Animation
-				if clean in ["Idle", "Walk", "Gallop", "Run", "Flying_Idle", "Fast_Flying", "Idle_2", "Eating"]:
+				if clean in ["Idle", "Walk", "Gallop", "Run", "Charge", "WalkSlow", "Flying_Idle", "Fast_Flying", "Idle_2", "Idle_Headlow", "Idle_2_HeadLow", "Eating"]:
 					a.loop_mode = Animation.LOOP_LINEAR
 				lib.add_animation(clean, a)
 		ap.active = false
@@ -323,6 +331,31 @@ func _build_tree(scene: Node3D, ap: AnimationPlayer) -> void:
 
 func _p(param: String, value: Variant) -> void:
 	tree.set("parameters/" + param, value)
+
+
+## The clip for a role ("hurt", "death", "roar"), falling back to sensible names.
+func clip_for(role: String) -> String:
+	var named: Dictionary = kdef.get("clips", {})
+	if named.has(role) and has_clip(str(named[role])):
+		return str(named[role])
+	match role:
+		"death":
+			return "Death"
+		"hurt":
+			for c in ["HitReact", "Idle_HitReact1", "HitRecieve"]:
+				if has_clip(c):
+					return c
+	return str(kdef.loco.idle)
+
+
+## Swap the run cycle for another loop (a charge with the head down).
+func set_run_override(clip: String) -> void:
+	if tree == null:
+		return
+	var want := clip if clip != "" and has_clip(clip) else str(kdef.loco.run)
+	var node := (tree.tree_root as AnimationNodeBlendTree).get_node("l_run") as AnimationNodeAnimation
+	if node.animation != LIB + "/" + want:
+		node.animation = LIB + "/" + want
 
 
 func has_clip(clip: String) -> bool:

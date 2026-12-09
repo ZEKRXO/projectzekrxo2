@@ -63,7 +63,7 @@ void fragment() {
 	ALBEDO = col;
 	ROUGHNESS = 1.0;
 	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
-	float rim = pow(1.0 - ndv, 4.0);
+	float rim = pow(clamp(1.0 - ndv, 0.0, 1.0), 4.0);
 	EMISSION = emission.rgb + rim_color.rgb * col * rim * rim_strength + vec3(flash);
 	if (sheen > 0.0) {
 		float band = 1.0 - smoothstep(0.0, 0.018, abs(1.0 - UV.y - sheen_y - (1.0 - ndv) * 0.015));

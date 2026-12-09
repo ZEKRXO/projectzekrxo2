@@ -23,7 +23,7 @@ void vertex() {
 void fragment() {
 	float r = length(UV - 0.5) * 2.0;
 	float p = clamp(progress, 0.0, 1.0);
-	float radius = mix(mix(0.12, 0.97, 1.0 - pow(1.0 - p, 3.0)), 0.95, hold);
+	float radius = mix(mix(0.12, 0.97, 1.0 - pow(clamp(1.0 - p, 0.0, 1.0), 3.0)), 0.95, hold);
 	float life = mix(1.0 - p, 1.0, hold);
 	float ring = 1.0 - smoothstep(0.0, width, abs(r - radius));
 	float inner = (1.0 - smoothstep(radius * 0.2, radius, r)) * fill * step(r, radius);

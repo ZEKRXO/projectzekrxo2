@@ -402,44 +402,122 @@ const STAT_INFO := {
 const STAT_ORDER := ["str", "agi", "vit", "dex", "int"]
 
 ## Mob kinds. Attacks hit 20 to 40% of a fair-level player's HP.
+## Monsters of Floor 1. Each has a body (Beast kind), a temper and attacks.
+## An attack's timing uses the same keys as weapon moves (see Moves): "clip",
+## "ic" (clip time of the impact), "wind" (game time of the wind-up, which is
+## the telegraph), "follow", "cs"/"ce", or explicit "knots" + "hg".
+## Extras: "lunge" {dist, t0, t1} steps forward; "leap" {t0, t1, max} jumps
+## onto the target; "charge" {speed, dist, radius, damage} runs a line after
+## the wind-up; "aoe" hits all round (radius = range, "offset" forward);
+## "ring_min" leaves a safe centre; "behind" hits behind; "multi" or
+## "unparryable" can't be parried (double ring); "min_range"/"max_range"/
+## "cooldown"/"weight" drive the choice; "telegraph" draws on the ground.
 const MOBS := {
-	"husk": {
-		"name": "Ashen Husk", "hp": 170.0, "speed": 3.4, "scale": 1.05, "level": 2,
-		"aggro": 14.0, "leash": 32.0, "poise": 30.0, "xp": 45, "respawn": 40.0,
-		"palette": "husk",
+	"boar": {
+		"name": "Tusked Boar", "body": "boar", "hp": 150.0, "level": 2, "speed": 3.4, "walk": 1.2,
+		"aggro": 10.0, "leash": 30.0, "poise": 28.0, "xp": 40, "respawn": 35.0,
+		"radius": 0.6, "height": 1.05, "turn": 2.6, "recover": 0.55, "sound": "boar",
+		"accent": Color(1.0, 0.45, 0.2),
 		"attacks": {
-			"slash": {
-				"name": "Rending Slash", "damage": 30.0, "windup": 0.75, "hits": [0.0], "duration": 0.7,
-				"range": 2.5, "arc": 100.0, "multi": false, "cut": Vector3(-1.0, -0.5, 0.0),
-				"pose": "slash_rl", "weight": 3,
-			},
-			"flurry": {
-				"name": "Ash Flurry", "damage": 11.0, "windup": 0.95, "hits": [0.0, 0.18, 0.36], "duration": 0.9,
-				"range": 2.5, "arc": 100.0, "multi": true, "cut": Vector3(1.0, -0.2, 0.0),
-				"pose": "flurry", "weight": 2,
-			},
+			"gore": {"name": "Gore", "clip": "Attack", "ic": 0.42, "wind": 0.62, "follow": 0.42, "ce": 0.92,
+				"damage": 22.0, "range": 2.1, "arc": 80.0, "cut": Vector3(0.3, 1.0, 0.0), "max_range": 2.3,
+				"lunge": {"dist": 1.3, "t0": 0.48, "t1": 0.7}, "weight": 3},
+			"charge": {"name": "Charge", "clip": "Paw", "knots": [Vector2(0.0, 0.0), Vector2(1.05, 1.0)], "hg": [],
+				"charge": {"speed": 10.5, "dist": 13.0, "radius": 0.85, "damage": 30.0, "clip": "Charge"},
+				"cut": Vector3(0.0, 1.0, 0.0), "min_range": 4.0, "max_range": 11.0, "cooldown": 7.0,
+				"telegraph": "lane", "weight": 3},
+		},
+	},
+	"wolf": {
+		"name": "Grey Wolf", "body": "wolf", "hp": 120.0, "level": 3, "speed": 5.2, "walk": 1.4,
+		"aggro": 14.0, "leash": 34.0, "poise": 22.0, "xp": 50, "respawn": 40.0,
+		"radius": 0.5, "height": 0.95, "turn": 4.0, "recover": 0.4, "pack": true, "circle": true, "sound": "wolf",
+		"accent": Color(1.0, 0.75, 0.3),
+		"attacks": {
+			"bite": {"name": "Bite", "clip": "Attack", "ic": 0.38, "wind": 0.46, "follow": 0.3, "ce": 0.6,
+				"damage": 15.0, "range": 1.9, "arc": 70.0, "cut": Vector3(1.0, 0.2, 0.0), "max_range": 2.2,
+				"lunge": {"dist": 1.4, "t0": 0.26, "t1": 0.46}, "weight": 4},
+			"pounce": {"name": "Pounce", "clip": "Gallop_Jump",
+				"knots": [Vector2(0.0, 0.08), Vector2(0.55, 0.4), Vector2(0.95, 0.8), Vector2(1.15, 0.93)], "hg": [0.95],
+				"leap": {"t0": 0.55, "t1": 0.95, "max": 7.5}, "damage": 22.0, "range": 1.8, "arc": 140.0,
+				"cut": Vector3(0.0, -1.0, 0.0), "min_range": 3.5, "max_range": 7.5, "cooldown": 5.0, "weight": 3},
+			"frenzy": {"name": "Frenzy", "multi": true, "seq": [
+					{"clip": "Attack", "ic": 0.38, "wind": 0.72, "follow": 0.05, "ce": 0.42},
+					{"clip": "Attack", "cs": 0.2, "ic": 0.38, "wind": 0.16, "follow": 0.3, "ce": 0.62}],
+				"damage": 10.0, "range": 1.9, "arc": 70.0, "cut": Vector3(-1.0, 0.1, 0.0), "max_range": 2.0,
+				"lunge": {"dist": 1.6, "t0": 0.5, "t1": 0.95}, "cooldown": 7.0, "weight": 2},
+		},
+	},
+	"slime": {
+		"name": "Moss Slime", "body": "slime", "hp": 80.0, "level": 1, "speed": 2.4, "walk": 1.4,
+		"aggro": 9.0, "leash": 24.0, "poise": 14.0, "xp": 22, "respawn": 25.0,
+		"radius": 0.45, "height": 0.85, "turn": 3.0, "recover": 0.6,
+		"accent": Color(0.6, 1.0, 0.4),
+		"attacks": {
+			"bite": {"name": "Gulp", "clip": "Bite_Front", "ic": 0.2, "wind": 0.55, "follow": 0.25,
+				"damage": 12.0, "range": 1.5, "arc": 80.0, "cut": Vector3(1.0, 0.0, 0.0), "max_range": 1.7,
+				"lunge": {"dist": 0.8, "t0": 0.35, "t1": 0.55}, "weight": 3},
+			"slam": {"name": "Body Slam", "clip": "Jump",
+				"knots": [Vector2(0.0, 0.0), Vector2(0.6, 0.14), Vector2(1.1, 0.36), Vector2(1.3, 0.43)], "hg": [1.1],
+				"leap": {"t0": 0.6, "t1": 1.1, "max": 5.0}, "aoe": true, "damage": 18.0, "range": 1.9, "arc": 360.0,
+				"cut": Vector3(0.0, -1.0, 0.0), "min_range": 2.4, "max_range": 5.0, "cooldown": 5.0,
+				"telegraph": "circle", "fx": "slam", "weight": 2},
+		},
+	},
+	"thorn_slime": {
+		"name": "Thornback Slime", "body": "spiky_slime", "hp": 140.0, "level": 3, "speed": 2.2, "walk": 1.3,
+		"aggro": 10.0, "leash": 26.0, "poise": 26.0, "xp": 45, "respawn": 30.0,
+		"radius": 0.55, "height": 1.0, "turn": 2.6, "recover": 0.7,
+		"accent": Color(0.85, 1.0, 0.45),
+		"attacks": {
+			"bite": {"name": "Gulp", "clip": "Bite_Front", "ic": 0.2, "wind": 0.55, "follow": 0.25,
+				"damage": 15.0, "range": 1.6, "arc": 80.0, "cut": Vector3(1.0, 0.0, 0.0), "max_range": 1.8,
+				"lunge": {"dist": 0.8, "t0": 0.35, "t1": 0.55}, "weight": 3},
+			"spines": {"name": "Spine Burst", "clip": "HitRecieve",
+				"knots": [Vector2(0.0, 0.0), Vector2(0.95, 0.12), Vector2(1.05, 0.3)], "hg": [1.0],
+				"aoe": true, "damage": 20.0, "range": 2.8, "arc": 360.0, "cut": Vector3(0.0, 1.0, 0.0),
+				"max_range": 2.6, "cooldown": 6.0, "telegraph": "circle", "fx": "spines", "weight": 2},
+		},
+	},
+	"sporecap": {
+		"name": "Sporecap", "body": "sporecap", "hp": 110.0, "level": 2, "speed": 2.0, "walk": 1.1,
+		"aggro": 9.0, "leash": 24.0, "poise": 20.0, "xp": 35, "respawn": 30.0,
+		"radius": 0.5, "height": 1.1, "turn": 2.6, "recover": 0.7,
+		"accent": Color(0.85, 0.55, 1.0),
+		"attacks": {
+			"headbutt": {"name": "Headbutt", "clip": "Bite_Front", "ic": 0.2, "wind": 0.6, "follow": 0.25,
+				"damage": 13.0, "range": 1.6, "arc": 80.0, "cut": Vector3(0.0, -1.0, 0.0), "max_range": 1.8,
+				"lunge": {"dist": 0.9, "t0": 0.4, "t1": 0.6}, "weight": 3},
+			"spores": {"name": "Spore Cloud", "clip": "Jump", "multi": true,
+				"knots": [Vector2(0.0, 0.0), Vector2(0.9, 0.14), Vector2(1.2, 0.43)], "hg": [1.0, 1.45],
+				"end": 1.6, "aoe": true, "damage": 9.0, "range": 3.0, "arc": 360.0, "cut": Vector3(0.0, 1.0, 0.0),
+				"max_range": 2.8, "cooldown": 7.0, "telegraph": "circle", "fx": "spores", "weight": 2},
 		},
 	},
 	"warden": {
-		"name": "The Hollow Warden", "hp": 1500.0, "speed": 3.0, "scale": 2.1, "level": 8,
-		"aggro": 26.0, "leash": 38.0, "poise": 140.0, "xp": 650, "respawn": 180.0,
-		"palette": "warden", "boss": true,
+		"name": "The Hollow Warden", "body": "warden", "hp": 1800.0, "level": 8, "speed": 3.6, "walk": 2.6,
+		"aggro": 24.0, "leash": 40.0, "poise": 150.0, "xp": 650, "respawn": 180.0, "boss": true,
+		"radius": 1.4, "height": 4.4, "turn": 1.8, "recover": 0.8, "sound": "golem",
+		"accent": Color(0.35, 1.0, 0.9),
 		"attacks": {
-			"cleave": {
-				"name": "Gate Cleave", "damage": 40.0, "windup": 1.0, "hits": [0.0], "duration": 0.9,
-				"range": 5.0, "arc": 150.0, "multi": false, "cut": Vector3(-1.0, -0.6, 0.0),
-				"pose": "heavy", "weight": 3,
-			},
-			"combo": {
-				"name": "Threefold Ruin", "damage": 18.0, "windup": 1.1, "hits": [0.0, 0.3, 0.6], "duration": 1.2,
-				"range": 4.6, "arc": 130.0, "multi": true, "cut": Vector3(1.0, -0.4, 0.0),
-				"pose": "flurry", "weight": 2,
-			},
-			"slam": {
-				"name": "Keystone Slam", "damage": 48.0, "windup": 1.4, "hits": [0.0], "duration": 1.1,
-				"range": 6.0, "arc": 360.0, "multi": false, "cut": Vector3(0.0, -1.0, 0.0),
-				"pose": "overhead", "weight": 1, "aoe": true,
-			},
+			"gore": {"name": "Antler Gore", "clip": "Attack_Headbutt", "ic": 0.36, "wind": 0.9, "follow": 0.45,
+				"damage": 36.0, "range": 4.4, "arc": 90.0, "cut": Vector3(0.0, 1.0, 0.0), "max_range": 4.6,
+				"lunge": {"dist": 1.5, "t0": 0.7, "t1": 0.95}, "weight": 3},
+			"kick": {"name": "Hind Kick", "clip": "Attack_Kick", "ic": 0.4, "wind": 0.7, "follow": 0.4,
+				"damage": 40.0, "range": 4.2, "arc": 140.0, "behind": true, "cut": Vector3(0.0, 1.0, 0.0),
+				"max_range": 4.4, "weight": 0},
+			"stomp": {"name": "Crashing Hooves", "clip": "Jump_toIdle", "ic": 0.95, "wind": 1.35, "follow": 0.55, "ce": 1.5,
+				"unparryable": true, "aoe": true, "offset": 1.6, "damage": 44.0, "range": 6.2, "arc": 360.0,
+				"cut": Vector3(0.0, -1.0, 0.0), "max_range": 5.5, "cooldown": 6.0, "telegraph": "circle", "fx": "slam_big",
+				"weight": 2},
+			"charge": {"name": "Stampede", "clip": "Idle_Headlow", "knots": [Vector2(0.0, 0.0), Vector2(1.2, 1.2)], "hg": [],
+				"charge": {"speed": 13.0, "dist": 22.0, "radius": 1.5, "damage": 42.0, "clip": "Gallop"},
+				"cut": Vector3(0.0, 1.0, 0.0), "min_range": 7.0, "max_range": 20.0, "cooldown": 9.0,
+				"telegraph": "lane", "weight": 2},
+			"crystals": {"name": "Crystal Bloom", "clip": "Gallop_Jump", "unparryable": true, "phase": 2,
+				"knots": [Vector2(0.0, 0.0), Vector2(1.1, 0.62), Vector2(1.4, 1.0), Vector2(1.75, 1.4)], "hg": [1.4],
+				"aoe": true, "ring_min": 3.2, "damage": 34.0, "range": 9.0, "arc": 360.0, "cut": Vector3(0.0, 1.0, 0.0),
+				"max_range": 9.0, "cooldown": 11.0, "telegraph": "ring", "fx": "crystals", "weight": 3},
 		},
 	},
 }

@@ -16,7 +16,7 @@ float hash(vec2 p) {
 
 void fragment() {
 	vec2 uv = UV;
-	float taper = pow(sin(uv.x * PI), 0.8);           // pointed ends
+	float taper = pow(max(sin(clamp(uv.x, 0.0, 1.0) * PI), 0.0), 0.8);           // pointed ends
 	float d = abs(uv.y - 0.5) * 2.0;                  // 0 at centre line, 1 at edge
 	float width = taper;
 	float core = 1.0 - smoothstep(width * 0.3, width * 0.45, d);

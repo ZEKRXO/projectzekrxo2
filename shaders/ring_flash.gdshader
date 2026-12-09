@@ -24,7 +24,7 @@ void fragment() {
 	for (int i = 0; i < 2; i++) {
 		if (float(i) >= rings) break;
 		float rt = clamp(t * 1.2 - float(i) * 0.22, 0.0, 1.0);
-		float radius = mix(0.15, 0.95, 1.0 - pow(1.0 - rt, 3.0));
+		float radius = mix(0.15, 0.95, 1.0 - pow(clamp(1.0 - rt, 0.0, 1.0), 3.0));
 		float w = mix(0.09, 0.02, rt);
 		a += (1.0 - smoothstep(0.0, w, abs(r - radius))) * (1.0 - rt) * step(0.001, rt);
 	}

@@ -1,6 +1,7 @@
 extends SceneTree
 ## Beast line-up on a plain backdrop: every kind side by side, frozen on a clip.
 ##   gview.sh . res://tools/shots/beast_shot.gd -- <out.png> <kind,kind,...> [clip] [clip_t] [side|front]
+## An entry can name its own pose: kind:clip:time (e.g. boar:Attack:0.42).
 
 var _f := 0
 var _out := ""
@@ -39,7 +40,11 @@ func _process(_d: float) -> bool:
 		var x := 0.0
 		var widths := []
 		var bs: Array = []
-		for k in kinds:
+		var names: Array[String] = []
+		for entry in kinds:
+			var parts := entry.split(":")
+			var k := parts[0]
+			names.append(k)
 			var b := Beast.new()
 			root.add_child(b)
 			b.build(k)
@@ -50,14 +55,17 @@ func _process(_d: float) -> bool:
 			b.rotation.y = -PI * 0.5 if view == "side" else 0.0
 			x += w * 0.5 + 0.4
 			bs.append(b)
-			if clip != "":
+			if parts.size() >= 3:
+				var t := float(parts[2])
+				b.play_action(parts[1], [Vector2(0, t), Vector2(10, t)], 0.0, 0.0, true)
+			elif clip != "":
 				b.play_action(clip, [Vector2(0, ct), Vector2(10, ct)], 0.0, 0.0, true)
 		var cam := Camera3D.new()
 		cam.fov = 30
 		root.add_child(cam)
 		var mid := x * 0.5
 		var tall := 0.0
-		for k in kinds:
+		for k in names:
 			tall = maxf(tall, float(Beast.KINDS[k].height))
 		var dist := maxf(x * 1.0, tall * 3.0) + 1.0
 		cam.position = Vector3(mid, tall * 0.55 + 0.6, dist) if view == "side" else Vector3(mid + 2.0, tall * 0.6, dist)

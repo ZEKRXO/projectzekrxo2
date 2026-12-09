@@ -15,9 +15,9 @@ void fragment() {
 	float x = UV.x;
 	float y = UV.y;
 	float along = smoothstep(head - tail, head, x) * (1.0 - step(head + 0.001, x));
-	float taper = pow(sin(clamp(x, 0.0, 1.0) * PI), 0.55);
-	float outer = (pow(y, 1.6) + 0.18) * (1.0 - smoothstep(0.88, 1.0, y));
-	float mid = pow(1.0 - abs(y - 0.5) * 2.0, 1.6);
+	float taper = pow(max(sin(clamp(x, 0.0, 1.0) * PI), 0.0), 0.55);
+	float outer = (pow(clamp(y, 0.0, 1.0), 1.6) + 0.18) * (1.0 - smoothstep(0.88, 1.0, y));
+	float mid = pow(max(1.0 - abs(y - 0.5) * 2.0, 0.0), 1.6);
 	float prof = mix(mid, outer, edge);
 	float a = along * taper * prof * (1.0 - fade);
 	vec3 c = mix(color.rgb, vec3(1.0), clamp(prof * prof * 0.6, 0.0, 1.0));

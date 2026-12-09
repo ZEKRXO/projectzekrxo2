@@ -154,23 +154,31 @@ func _on_peer_left(id: int) -> void:
 			p.queue_free()
 
 
+## Monster camps of Floor 1: [kind, centre, count].
+const CAMPS := [
+	["boar", Vector3(-16, 0, -36), 2], ["boar", Vector3(18, 0, -46), 2], ["boar", Vector3(-40, 0, -28), 1],
+	["boar", Vector3(42, 0, -34), 1],
+	["slime", Vector3(-30, 0, -56), 3], ["sporecap", Vector3(30, 0, -64), 2],
+	["wolf", Vector3(-12, 0, -78), 3], ["wolf", Vector3(36, 0, -86), 2],
+	["thorn_slime", Vector3(-38, 0, -88), 2],
+]
+
+
 func _spawn_all_mobs() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
-	var camps := [Vector3(-14, 0, -38), Vector3(16, 0, -52), Vector3(-10, 0, -72), Vector3(12, 0, -88),
-		Vector3(-42, 0, -30), Vector3(44, 0, -40), Vector3(-36, 0, -82), Vector3(38, 0, -78)]
+	var camps: Array = CAMPS
 	for c in camps:
-		var n := 1 if c.z > -45 else 2
-		for i in n:
-			var off := Vector3(rng.randf_range(-3, 3), 0, rng.randf_range(-3, 3))
-			_spawn_mob("husk", c + off + Vector3(0, 0.3, 0))
+		for i in int(c[2]):
+			var off := Vector3(rng.randf_range(-3.5, 3.5), 0, rng.randf_range(-3.5, 3.5))
+			_spawn_mob(str(c[0]), (c[1] as Vector3) + off + Vector3(0, 0.3, 0))
 	_spawn_mob("warden", ARENA_CENTER + Vector3(0, 0.3, -6))
 
 
 func _spawn_mob(kind: String, pos: Vector3) -> void:
 	_mob_serial += 1
 	spawner.spawn({"t": "mob", "kind": kind, "node_name": "M%d" % _mob_serial, "pos": pos,
-		"facing": randf() * TAU if kind == "husk" else 0.0})
+		"facing": 0.0 if GameData.MOBS[kind].get("boss", false) else randf() * TAU})
 
 
 func players() -> Array[Player]:
@@ -224,9 +232,11 @@ func resolve_attack(attacker: Entity, atk: Dictionary, idx := 0, aim := Vector3.
 		_all(&"fx_nova", attacker.global_position, float(atk.nova.radius))
 	var origin := attacker.global_position
 	var fwd := attacker.forward()
+	if atk.get("behind", false):
+		fwd = -fwd
+	origin += fwd * float(atk.get("offset", 0.0))
 	var reach := float(atk.range)
-	if attacker is Mob:
-		reach *= 0.75 + 0.25 * attacker.scale_factor()
+	var ring_min := float(atk.get("ring_min", 0.0))
 	var count := 0
 	for c in entities.get_children():
 		var t := c as Entity
@@ -235,6 +245,8 @@ func resolve_attack(attacker: Entity, atk: Dictionary, idx := 0, aim := Vector3.
 		if attacker is Mob and t is Mob:
 			continue
 		if not Entity.in_reach(origin, fwd, t.global_position, reach, float(atk.arc), t.hit_radius()):
+			continue
+		if ring_min > 0.0 and Vector2(t.global_position.x - origin.x, t.global_position.z - origin.z).length() < ring_min - t.hit_radius():
 			continue
 		_apply_hit(attacker, t, atk, idx)
 		count += 1
@@ -251,6 +263,14 @@ func resolve_attack(attacker: Entity, atk: Dictionary, idx := 0, aim := Vector3.
 		_spawn_proj(attacker, atk, "fissure", origin + Vector3(0, 0.5, 0) + fwd * 1.2 * s, fwd, float(f.speed),
 			float(f.range), float(f.radius), true, float(f.damage), idx, "gold")
 	return count
+
+
+## Server: one blow from attacker lands on t (charges and other hits that
+## are not a swing in front of the attacker).
+func hit_entity(attacker: Entity, t: Entity, atk: Dictionary) -> void:
+	if t.dead or t.is_queued_for_deletion():
+		return
+	_apply_hit(attacker, t, atk)
 
 
 func _pvp_allowed(a: Player, t: Player) -> bool:
@@ -285,7 +305,7 @@ func _apply_hit(attacker: Entity, t: Entity, atk: Dictionary, idx := 0, src := V
 			return
 		var to_att := to_src
 		var front := tp.forward().dot(to_att.normalized()) > 0.15
-		if tp.guard == GameData.Guard.PARRY and front and not atk.multi:
+		if tp.guard == GameData.Guard.PARRY and front and not atk.get("multi", false) and not atk.get("unparryable", false):
 			_all(&"fx_ring", tp.chest_point() + tp.forward() * 0.4, "parry")
 			tp.parries += 1
 			tp.send_feedback("parry_ok", GameData.ART_CHARGE_PER_PARRY)
