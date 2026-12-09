@@ -153,6 +153,7 @@ static func _town() -> void:
 		_house_arc(Layout.RING2_R - Layout.RING2_HW - 1.6, a0, a0 + PI * 0.5, mid, [], true)
 		_house_arc(Layout.RING2_R + Layout.RING2_HW + 1.6, a0, a0 + PI * 0.5, outer, [])
 	_market(y)
+	_arcade(y)
 	_town_lamps(y)
 	_town_trees()
 
@@ -257,6 +258,123 @@ static func _gate_dressing(town: Node3D, gate_xf: Transform3D, main: bool) -> vo
 			label.outline_size = 14
 			label.transform = Transform3D(gate_xf.basis * Basis(Vector3.UP, 0.0 if face > 0.0 else PI), gate_xf * Vector3(0, WALL_H + 1.3, 1.62 * face))
 			town.add_child(label)
+
+
+## A ring of stone arches round the plaza, open where the four avenues come
+## in: the market's frame, and the first thing you see down every street.
+const ARCADE_R := 22.0
+const ARCADE_BAY := 4.4           # column to column (about)
+const ARCADE_SPRING := 3.4        # where the arches start
+const ARCADE_TOP := 6.0
+const ARCADE_DEPTH := 0.7
+const ARCADE_COL_R := 0.3
+
+
+static func _arcade(y: float) -> void:
+	var gap := asin((Layout.AVENUE_HW + 1.8) / ARCADE_R)   # half-angle left open at each avenue
+	var stone := WorldBuilder.stone("T_Brick_BaseColor", Color(0.97, 0.94, 0.88), 0.7)
+	var base := WorldBuilder.with_mat(Mats.box(Vector3(0.95, 0.42, 0.95)), stone)
+	var shaft := WorldBuilder.with_mat(Mats.cylinder(ARCADE_COL_R * 0.86, ARCADE_COL_R, ARCADE_SPRING - 0.42 - 0.32, 14), stone)
+	var capital := WorldBuilder.with_mat(Mats.cylinder(0.46, ARCADE_COL_R * 0.92, 0.32, 14), stone)
+	for q in 4:
+		var a0 := q * PI * 0.5 + gap
+		var a1 := (q + 1) * PI * 0.5 - gap
+		var n := maxi(1, roundi((a1 - a0) * ARCADE_R / ARCADE_BAY))
+		var step := (a1 - a0) / n
+		var chord := 2.0 * ARCADE_R * sin(step * 0.5)
+		var bay := WorldBuilder.with_mat(_arch_bay(chord), stone)
+		var cornice := WorldBuilder.with_mat(Mats.box(Vector3(chord + 0.06, 0.34, ARCADE_DEPTH + 0.3)), stone)
+		for k in n + 1:
+			var a := a0 + k * step
+			var c := Layout.TOWN + Vector2(cos(a), sin(a)) * ARCADE_R
+			var at := Vector3(c.x, y, c.y)
+			WorldBuilder.solid_cyl(ARCADE_COL_R + 0.12, ARCADE_SPRING, at)
+			WorldBuilder.add(base, WorldBuilder.xf(at + Vector3(0, 0.21, 0)), 420.0)
+			WorldBuilder.add(shaft, WorldBuilder.xf(at + Vector3(0, 0.42 + (ARCADE_SPRING - 0.74) * 0.5, 0)), 420.0)
+			WorldBuilder.add(capital, WorldBuilder.xf(at + Vector3(0, ARCADE_SPRING - 0.16, 0)), 420.0)
+			if k == n:
+				break
+			# The bay between this column and the next: x along the ring, z out.
+			var am := a + step * 0.5
+			var mid := Layout.TOWN + Vector2(cos(am), sin(am)) * ARCADE_R * cos(step * 0.5)
+			var t := WorldBuilder.xf(Vector3(mid.x, y, mid.y), atan2(cos(am), sin(am)))
+			WorldBuilder.add(bay, t, 420.0)
+			WorldBuilder.add(cornice, t * Transform3D(Basis(), Vector3(0, ARCADE_TOP + 0.17, 0)), 420.0)
+
+
+static var _bays := {}
+
+
+## One bay of the arcade: a wall `span` wide from the springing line to the
+## top, with a round arch through it, `ARCADE_DEPTH` thick. Local x runs along
+## the wall, z through it; y = 0 is the ground.
+static func _arch_bay(span: float) -> Mesh:
+	var key := snappedf(span, 0.001)
+	if _bays.has(key):
+		return _bays[key]
+	var h := span * 0.5
+	var r := h - ARCADE_COL_R * 1.15            # the opening's half-width
+	var top := ARCADE_TOP - ARCADE_SPRING
+	var d := ARCADE_DEPTH * 0.5
+	# Angles round the arch, with the wall's top corners on the list so the
+	# outline meets them exactly.
+	var corner := atan2(top, h)
+	var angs: Array[float] = []
+	var segs := 18
+	for i in segs + 1:
+		angs.append(PI - PI * i / segs)
+	for ca: float in [PI - corner, corner]:
+		if not ca in angs:
+			angs.append(ca)
+	angs.sort()
+	angs.reverse()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var arc: Array[Vector2] = []
+	var rim: Array[Vector2] = []
+	for th in angs:
+		var dir := Vector2(cos(th), sin(th))
+		arc.append(Vector2(0, ARCADE_SPRING) + dir * r)
+		var t := INF
+		if absf(dir.x) > 1e-5:
+			t = h / absf(dir.x)
+		if dir.y > 1e-5:
+			t = minf(t, top / dir.y)
+		rim.append(Vector2(0, ARCADE_SPRING) + dir * t)
+	for i in angs.size() - 1:
+		for side: float in [1.0, -1.0]:
+			var z := d * side
+			var nz := Vector3(0, 0, side)
+			_quad(st, Vector3(arc[i].x, arc[i].y, z), Vector3(rim[i].x, rim[i].y, z),
+				Vector3(rim[i + 1].x, rim[i + 1].y, z), Vector3(arc[i + 1].x, arc[i + 1].y, z), nz)
+		# the arch's underside, facing into the opening
+		var n := -Vector3(cos((angs[i] + angs[i + 1]) * 0.5), sin((angs[i] + angs[i + 1]) * 0.5), 0)
+		_quad(st, Vector3(arc[i].x, arc[i].y, d), Vector3(arc[i + 1].x, arc[i + 1].y, d),
+			Vector3(arc[i + 1].x, arc[i + 1].y, -d), Vector3(arc[i].x, arc[i].y, -d), n)
+	# ends (seen where the ring opens for an avenue) and the strip above each capital
+	for sx: float in [-1.0, 1.0]:
+		_quad(st, Vector3(sx * h, ARCADE_SPRING, d), Vector3(sx * h, ARCADE_TOP, d), Vector3(sx * h, ARCADE_TOP, -d),
+			Vector3(sx * h, ARCADE_SPRING, -d), Vector3(sx, 0, 0))
+		_quad(st, Vector3(sx * h, ARCADE_SPRING, d), Vector3(sx * r, ARCADE_SPRING, d), Vector3(sx * r, ARCADE_SPRING, -d),
+			Vector3(sx * h, ARCADE_SPRING, -d), Vector3(0, -1, 0))
+	var m := st.commit()
+	_bays[key] = m
+	return m
+
+
+## Two triangles facing n (Godot draws clockwise faces as the front).
+static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, e: Vector3, n: Vector3) -> void:
+	for tri in [[a, b, c], [a, c, e]]:
+		var p0: Vector3 = tri[0]
+		var p1: Vector3 = tri[1]
+		var p2: Vector3 = tri[2]
+		if (p1 - p0).cross(p2 - p0).dot(n) > 0.0:
+			var sw := p1
+			p1 = p2
+			p2 = sw
+		for p in [p0, p1, p2]:
+			st.set_normal(n)
+			st.add_vertex(p)
 
 
 ## Striped market stalls in a ring round the Waystone, between the avenues.

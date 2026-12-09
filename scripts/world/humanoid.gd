@@ -136,7 +136,7 @@ func build(new_look: Dictionary, weapon := "sword", with_offhand := false) -> vo
 		"boots": _mat(boots_c), "accent": Mats.toon(accent_color, true, 0.01, accent_color * 0.15),
 	}
 	_body_mats.append(_mats.accent)
-	var outfit := int(look.outfit)
+	var outfit := int(look.get("outfit", 0))
 	_show("torso", "coat")
 	_show("neckline", "skin")
 	_show("pelvis", "pants")

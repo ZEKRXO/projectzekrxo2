@@ -27,19 +27,28 @@ func _ready() -> void:
 
 # ------------------------------------------------------------ people
 
-func _person(pos: Vector2, facing: float, outfit := -1, weapon := "") -> Avatar:
+## dress: -1 a few random cosmetics over the clothes everyone wears, 1 a
+## worker (at most a headband or scarf), 2 a town guard (tabard and pauldron).
+func _person(pos: Vector2, facing: float, dress := -1, weapon := "") -> Avatar:
 	var av := Avatar.new()
 	add_child(av)
 	var look := GameData.random_look(_rng)
-	look.outfit = outfit if outfit >= 0 else [0, 1, 1, 3][_rng.randi() % 4]
+	match dress:
+		2:
+			look.cosmetics = {"chest": "tabard_hearth", "shoulders": "pauldron_steel"}
+		1:
+			var pick := _rng.randi() % 4
+			look.cosmetics = {"head": "headband_red"} if pick == 0 else ({"neck": "scarf_sky"} if pick == 1 else {})
+		_:
+			look.cosmetics = GameData.random_worn(_rng, 0.4)
 	av.build(look, weapon)
 	av.position = Vector3(pos.x, Terrain.at(pos), pos.y)
 	av.rotation.y = facing
 	return av
 
 
-func _stander(pos: Vector2, facing: float, clip: String, outfit := -1, weapon := "") -> void:
-	var av := _person(pos, facing, outfit, weapon)
+func _stander(pos: Vector2, facing: float, clip: String, dress := -1, weapon := "") -> void:
+	var av := _person(pos, facing, dress, weapon)
 	_folk.append({"node": av, "type": "stand", "clip": clip, "started": false})
 
 

@@ -9,8 +9,10 @@ extends SceneTree
 ## around the player, "kit" fills the bag with a mix of finds, "calm" stills
 ## every monster (no fight in the shot), "clean" hides the help panel and
 ## any banner, "gfx" opens the Lens on its Settings page, "fps" shows the
-## F3 frame counter. PRESET=<Low|Medium|High|Ultra> picks the graphics preset
-## (default High: the software renderer would otherwise start on Low).
+## F3 frame counter, "wear=<id>+<id>" dresses the player in those cosmetics,
+## "ward" opens the Lens on the Wardrobe page. PRESET=<Low|Medium|High|Ultra>
+## picks the graphics preset (default High: the software renderer would
+## otherwise start on Low).
 
 var _f := 0
 var _started := false
@@ -78,6 +80,21 @@ func _process(_d: float) -> bool:
 		_w.hud.help_visible = not "clean" in opts
 		if "clean" in opts:
 			_w.hud._banner_t = 0.0
+		# wear=<id>+<id>: the player wears these cosmetics (owned for the shot)
+		for o in opts:
+			if o.begins_with("wear="):
+				var worn := {}
+				for id in o.substr(5).split("+"):
+					var slot: String = root.get_node("GameData").cosmetic_slot(id)
+					if slot != "":
+						worn[slot] = id
+						if not id in _p.owned_cosmetics:
+							_p.owned_cosmetics.append(id)
+						var prof := root.get_node("Profile")
+						if not id in prof.wardrobe.owned:
+							prof.wardrobe.owned.append(id)
+				_p.cosmetics = worn
+				root.get_node("Profile").wardrobe.worn = worn
 		var want_map := "map" in opts
 		if _w.hud.map.visible != want_map:
 			_w.hud.map.toggle()
@@ -99,8 +116,8 @@ func _process(_d: float) -> bool:
 			_w.spawn_loot(_p.global_position + f * 5.5 + side * 1.5, [{"id": "sword", "n": 1, "r": 3}], 0, 0)
 			_w.spawn_loot(_p.global_position + f * 8.0, [{"id": "bow", "n": 1, "r": 4}], 40, 0)
 		var lens = _w.hud.lens
-		if "gfx" in opts:
-			lens.selected = lens.ITEMS.find("Settings")
+		if "gfx" in opts or "ward" in opts:
+			lens.selected = lens.ITEMS.find("Settings" if "gfx" in opts else "Wardrobe")
 			if not lens.visible:
 				lens.toggle()
 		elif lens.visible:

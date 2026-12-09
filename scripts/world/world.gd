@@ -86,10 +86,14 @@ func _request_spawn_local() -> void:
 	if not Profile.has_character():
 		return   # the HUD shows character creation; it calls request_new_life()
 	var c := Profile.character
-	var info := {"name": c.name, "level": c.level, "xp": c.xp, "look": c.look, "weapon": c.weapon,
+	# The account's wardrobe dresses whichever character is played.
+	var look: Dictionary = (c.look as Dictionary).duplicate()
+	look["cosmetics"] = Profile.wardrobe.worn
+	var info := {"name": c.name, "level": c.level, "xp": c.xp, "look": look, "weapon": c.weapon,
 		"stats": c.stats, "stat_points": c.stat_points, "sigil": c.sigil, "parries": c.parries,
 		"trait": Profile.ensure_trait(), "mastery": c.get("mastery", {}),
-		"inv": c.get("inv", []), "aur": c.get("aur", 0), "wuid": c.get("weapon_uid", 0)}
+		"inv": c.get("inv", []), "aur": c.get("aur", 0), "wuid": c.get("weapon_uid", 0),
+		"owned": Profile.wardrobe.owned}
 	if multiplayer.is_server():
 		srv_spawn_player(info)
 	else:
@@ -207,11 +211,15 @@ func srv_spawn_player(info: Dictionary) -> void:
 	var pos := Vector3(cos(ang), 0, sin(ang)) * randf_range(4.0, 7.0)
 	pos.y = Terrain.height_at(pos.x, pos.z) + 0.3
 	var look_in: Dictionary = info.get("look", {}) if typeof(info.get("look")) == TYPE_DICTIONARY else {}
+	# Cosmetics: only ones the account says it owns (they are only looks).
+	var owned := GameData.sanitize_owned(info.get("owned", []))
+	var look := GameData.sanitize_look(look_in)
+	look.cosmetics = GameData.sanitize_worn(look.cosmetics, owned)
 	spawner.spawn({"t": "player", "id": id, "serial": _player_serial[id], "name": char_name,
 		"level": lvl, "xp": maxi(int(info.get("xp", 0)), 0), "pos": pos, "facing": 0.0,
-		"look": GameData.sanitize_look(look_in), "weapon": weapon, "trait": trait_id, "sigil": sigil,
+		"look": look, "weapon": weapon, "trait": trait_id, "sigil": sigil,
 		"stats": st, "stat_points": budget - spent, "parries": maxi(int(info.get("parries", 0)), 0), "mastery": mastery,
-		"inv": bag, "aur": purse, "wuid": wuid})
+		"inv": bag, "aur": purse, "wuid": wuid, "owned": owned})
 	print("[Shard] %s (Lv %d, %s) entered as peer %d" % [char_name, lvl, weapon, id])
 
 
@@ -1080,11 +1088,23 @@ func _mob_loot(m: Mob, killer: Entity) -> void:
 			var roll := GameData.roll_loot(m.kind, _loot_rng, dungeon)
 			var off := Vector3(cos(i * 2.4), 0, sin(i * 2.4)) * (1.5 + i * 0.4)
 			spawn_loot(m.global_position + off, roll.items, int(roll.aur), int(pid), "", 120.0, 900.0)
+			_cosmetic_finds(m, int(pid), dungeon)
 			i += 1
 		return
 	var roll := GameData.roll_loot(m.kind, _loot_rng, dungeon)
 	var owner := (killer as Player).peer_id if killer is Player else 0
 	spawn_loot(m.global_position, roll.items, int(roll.aur), owner)
+	if owner != 0:
+		_cosmetic_finds(m, owner, dungeon)
+
+
+## Rare cosmetics go straight into the finder's wardrobe (looks only, so
+## they are never dropped on the ground for others to take).
+func _cosmetic_finds(m: Mob, pid: int, dungeon: bool) -> void:
+	for p in players():
+		if p.peer_id == pid and not p.dead:
+			for id in GameData.cosmetic_drops(m.kind, dungeon, _loot_rng):
+				p.unlock_cosmetic(id, "found")
 
 
 func _loot_tick() -> void:

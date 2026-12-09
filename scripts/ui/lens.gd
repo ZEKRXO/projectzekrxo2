@@ -3,7 +3,7 @@ extends Control
 ## (gold when selected) with a frosted panel sliding out beside it. The game
 ## keeps running while it is open, so opening it in the wilds is a risk.
 
-const ITEMS := ["Status", "Stats", "Mastery", "Arts", "Fallen", "Settings", "Leave"]
+const ITEMS := ["Status", "Stats", "Mastery", "Wardrobe", "Arts", "Fallen", "Settings", "Leave"]
 
 var hud: Node
 var selected := 0
@@ -15,6 +15,9 @@ var _sens: HSlider
 var _invert: CheckBox
 var _gfx_scroll: ScrollContainer
 var _stat_buttons: Array[Button] = []
+var _chips: Array = []              # wardrobe: [Rect2, cosmetic id] as last drawn
+var _chip_hover := ""
+var _ward_hint := ""
 
 
 func _ready() -> void:
@@ -113,6 +116,9 @@ func _column_center(i: int) -> Vector2:
 func _panel_rect() -> Rect2:
 	var ease_t := 1.0 - pow(1.0 - _open_t, 3.0)
 	var x := size.x * 0.33 + 60 - 30 * (1.0 - ease_t)
+	if ITEMS[selected] == "Wardrobe":
+		var hw := minf(660.0, size.y - 50.0)
+		return Rect2(x, size.y * 0.5 - hw * 0.5, 520, hw)
 	if ITEMS[selected] == "Settings":
 		# Room for the graphics options (the list scrolls on short screens).
 		var h := minf(720.0, size.y - 60.0)
@@ -123,11 +129,127 @@ func _panel_rect() -> Rect2:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		_hover = _hit(event.position)
+		_chip_hover = _chip_at(event.position)
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var i := _hit(event.position)
 		if i >= 0:
 			selected = i
 			_open_t = 0.3
+			_ward_hint = ""
+		elif ITEMS[selected] == "Wardrobe":
+			var id := _chip_at(event.position)
+			if id != "":
+				_pick_cosmetic(id)
+
+
+# ---------------------------------------------------------------- wardrobe
+
+func _chip_at(pos: Vector2) -> String:
+	if ITEMS[selected] != "Wardrobe":
+		return ""
+	for c in _chips:
+		if (c[0] as Rect2).has_point(pos):
+			return c[1]
+	return ""
+
+
+## Wear or take off a cosmetic the account owns; buy one sold here.
+func _pick_cosmetic(id: String) -> void:
+	var c := GameData.cosmetic(id)
+	var pl: Player = hud.player() if hud else null
+	var slot := GameData.cosmetic_slot(id)
+	if id in Profile.wardrobe.owned:
+		var worn: Dictionary = Profile.wardrobe.worn.duplicate()
+		if str(worn.get(slot, "")) == id:
+			worn.erase(slot)
+			_ward_hint = "Took off the %s." % c.name
+		else:
+			for other in worn.keys():
+				if GameData.cosmetics_clash(id, str(worn[other])):
+					worn.erase(other)
+			worn[slot] = id
+			_ward_hint = "Wearing the %s." % c.name
+		if pl:
+			pl.request_cosmetics(worn)
+		else:
+			Profile.set_worn(worn)
+	elif int(c.get("price", 0)) > 0:
+		if pl and pl.near_shop():
+			pl.request_buy_cosmetic(id)
+			_ward_hint = ""
+		else:
+			_ward_hint = "Sold at the Provisioner in Hearthstead for %d Aur." % int(c.price)
+	else:
+		var d: Array = c.get("drop", ["", 0])
+		var from := "the Hollow" if str(d[0]) == "hollow" else _mob_name(str(d[0]))
+		_ward_hint = "A rare find: %s." % from
+
+
+func _mob_name(kind: String) -> String:
+	match kind:
+		"warden":
+			return "the Hollow's Warden"
+		"thorn_slime":
+			return "thorn slimes"
+		"sporecap":
+			return "sporecaps"
+		"wolf":
+			return "wolves"
+	return kind + "s"
+
+
+func _draw_wardrobe(pr: Rect2, a: float) -> void:
+	_chips.clear()
+	var p: Player = hud.player() if hud else null
+	var f: Font = GameData.font_bold
+	var fr: Font = GameData.font_regular
+	var dark := GameData.UI_TEXT_DARK
+	var x := pr.position.x + 24
+	var y := pr.position.y + 92
+	if p:
+		draw_string(f, Vector2(pr.end.x - 150, pr.position.y + 50), "%d Aur" % p.aur, HORIZONTAL_ALIGNMENT_RIGHT, 122, 20,
+			GameData.UI_GOLD.darkened(0.35))
+	var worn: Dictionary = Profile.wardrobe.worn
+	var owned: Array = Profile.wardrobe.owned
+	var cw := (pr.size.x - 48 - 10) / 2.0
+	for slot in GameData.COSMETIC_SLOTS:
+		draw_string(fr, Vector2(x, y + 11), str(GameData.COSMETIC_SLOT_NAMES[slot]).to_upper(), HORIZONTAL_ALIGNMENT_LEFT,
+			-1, 13, dark.lightened(0.35))
+		y += 17
+		var ids := GameData.cosmetics_for_slot(slot)
+		for k in ids.size():
+			var id: String = ids[k]
+			var c := GameData.cosmetic(id)
+			var r := Rect2(x + (k % 2) * (cw + 10), y + (k / 2) * 30, cw, 26)
+			var have := id in owned
+			var on := str(worn.get(slot, "")) == id
+			var bg := GameData.UI_GOLD if on else (Color(1, 1, 1, 0.92) if have else Color(0.82, 0.85, 0.9, 0.5))
+			if id == _chip_hover and not on:
+				bg = bg.lightened(0.3)
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = Color(bg.r, bg.g, bg.b, bg.a * a)
+			sb.set_corner_radius_all(13)
+			sb.border_color = Color(0.6, 0.64, 0.7, 0.8 * a)
+			sb.set_border_width_all(1)
+			draw_style_box(sb, r)
+			var cols: Dictionary = c.colors
+			var e: Array = cols[cols.keys()[0]]
+			var dot := r.position + Vector2(14, 13)
+			draw_circle(dot, 7, Color.html(str(e[0])))
+			draw_circle(dot + Vector2(3, 3), 3, Color.html(str(e[1])))
+			draw_arc(dot, 7, 0, TAU, 16, Color(0.3, 0.32, 0.36, 0.6 * a), 1.0, true)
+			var tc := dark if have else dark.lightened(0.3)
+			draw_string(f if on else fr, r.position + Vector2(28, 18), c.name, HORIZONTAL_ALIGNMENT_LEFT, cw - 90, 15, tc)
+			if not have:
+				var tag := "%d Aur" % int(c.price) if int(c.get("price", 0)) > 0 else "Rare"
+				draw_string(fr, Vector2(r.end.x - 62, r.position.y + 18), tag, HORIZONTAL_ALIGNMENT_RIGHT, 52, 13,
+					GameData.UI_GOLD.darkened(0.4) if tag == "Rare" else dark.lightened(0.25))
+			_chips.append([r, id])
+		y += ceili(ids.size() / 2.0) * 30 + 6
+	var hint := _ward_hint if _ward_hint != "" else \
+		"Cosmetics stay in your wardrobe through death and are shared by both character slots."
+	draw_multiline_string(fr, Vector2(x, pr.end.y - 34), hint, HORIZONTAL_ALIGNMENT_LEFT, pr.size.x - 48, 14, 2,
+		dark.lightened(0.2))
 
 
 func _hit(pos: Vector2) -> int:
@@ -204,6 +326,8 @@ func _draw() -> void:
 					draw_string(fr, Vector2(x, y + 34), sg.desc, HORIZONTAL_ALIGNMENT_LEFT, 360, 15, dark)
 		"Mastery":
 			_draw_equipment(pr, a)
+		"Wardrobe":
+			_draw_wardrobe(pr, a)
 		"Arts":
 			for i in 4:
 				var art: Dictionary = p.arts()[i] if p else GameData.arts("sword")[i]
@@ -279,6 +403,10 @@ func _icon(item: String, c: Vector2, col: Color) -> void:
 		"Fallen":   #: memorial stone
 			draw_arc(c + Vector2(0, -2), 8, PI, TAU, 12, col, 2.5, true)
 			draw_polyline(PackedVector2Array([c + Vector2(-8, -2), c + Vector2(-8, 11), c + Vector2(8, 11), c + Vector2(8, -2)]), col, 2.5)
+		"Wardrobe":   #: coat hanger
+			draw_arc(c + Vector2(0, -8), 3.5, PI * 1.1, TAU + PI * 0.5, 10, col, 2.5, true)
+			draw_polyline(PackedVector2Array([c + Vector2(0, -4), c + Vector2(-12, 6), c + Vector2(12, 6),
+				c + Vector2(0, -4)]), col, 2.5)
 		"Settings":   #: gear
 			draw_arc(c, 8, 0, TAU, 16, col, 3.0, true)
 			for k in 6:

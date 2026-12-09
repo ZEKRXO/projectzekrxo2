@@ -50,6 +50,16 @@ var weapon_kind := "sword":
 var trait_id := ""
 var mastery := {}               # weapon kind -> mastery XP (server-owned)
 var look: Dictionary = {}
+## Cosmetics worn (slot -> id), server-owned and synced: everyone sees them.
+var cosmetics := {}:
+	set(v):
+		if v == cosmetics:
+			return
+		cosmetics = v
+		look["cosmetics"] = (v as Dictionary).duplicate()
+		if model:
+			model.set_cosmetics(v)
+var owned_cosmetics: Array = []  # server and owner: the account's wardrobe
 var stats := {"str": 0, "agi": 0, "vit": 0, "dex": 0, "int": 0}
 var stat_points := 0
 var sigil := ""
@@ -159,6 +169,8 @@ func setup(data: Dictionary) -> void:
 	weapon_kind = data.get("weapon", "sword")
 	trait_id = data.get("trait", "")
 	look = GameData.sanitize_look(data.get("look", {}))
+	owned_cosmetics = GameData.sanitize_owned(data.get("owned", []))
+	cosmetics = look.cosmetics
 	var st: Dictionary = data.get("stats", {})
 	for k in GameData.STAT_ORDER:
 		stats[k] = int(st.get(k, 0))
@@ -209,7 +221,7 @@ func setup(data: Dictionary) -> void:
 	add_child(own)
 	# HP, XP, stats, death, Brand and Sigil: owned by the server.
 	var srv := Net.make_sync("ServerSync", _config([":hp", ":max_hp", ":dead", ":brand", ":level", ":xp", ":in_safe",
-		":stats", ":stat_points", ":sigil", ":parries", ":mastery", ":weapon_kind"], []))
+		":stats", ":stat_points", ":sigil", ":parries", ":mastery", ":weapon_kind", ":cosmetics"], []))
 	add_child(srv)
 	set_multiplayer_authority(peer_id, true)
 	srv.set_multiplayer_authority(1)
@@ -1566,6 +1578,74 @@ func srv_sell(a: int) -> void:
 	aur += gain
 	push_inv()
 	send_feedback("shop", float(gain), "sold:" + str(e.id))
+
+
+# ---------------------------------------------------------------- wardrobe
+
+## Owner: wear this set of cosmetics (slot -> id). The account remembers it.
+func request_cosmetics(worn: Dictionary) -> void:
+	var clean := GameData.sanitize_worn(worn, Profile.wardrobe.owned)
+	Profile.set_worn(clean)
+	if multiplayer.is_server():
+		srv_set_cosmetics(clean)
+	else:
+		srv_set_cosmetics.rpc_id(1, clean)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_set_cosmetics(worn: Dictionary) -> void:
+	if not _from_owner():
+		return
+	cosmetics = GameData.sanitize_worn(worn, owned_cosmetics)
+
+
+## Owner: buy a cosmetic at the Provisioner.
+func request_buy_cosmetic(id: String) -> void:
+	if multiplayer.is_server():
+		srv_buy_cosmetic(id)
+	else:
+		srv_buy_cosmetic.rpc_id(1, id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_buy_cosmetic(id: String) -> void:
+	if not _from_owner() or dead or id in owned_cosmetics:
+		return
+	var price := int(GameData.cosmetic(id).get("price", 0))
+	if price <= 0:
+		return
+	if not near_shop():
+		send_feedback("shop", 0.0, "far")
+		return
+	if aur < price:
+		send_feedback("shop", 0.0, "poor")
+		return
+	aur -= price
+	push_inv()
+	unlock_cosmetic(id, "bought")
+
+
+## Server: a cosmetic joins this player's wardrobe (bought, or a rare find).
+func unlock_cosmetic(id: String, how: String) -> void:
+	if not multiplayer.is_server() or not GameData.COSMETICS.has(id) or id in owned_cosmetics:
+		return
+	owned_cosmetics.append(id)
+	if peer_id == multiplayer.get_unique_id():
+		cl_unlock_cosmetic(id, how)
+	elif peer_id in multiplayer.get_peers():
+		cl_unlock_cosmetic.rpc_id(peer_id, id, how)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func cl_unlock_cosmetic(id: String, how: String) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if sender != 0 and sender != 1:
+		return
+	if not id in owned_cosmetics:
+		owned_cosmetics.append(id)
+	if is_local():
+		Profile.unlock_cosmetic(id)
+		feedback.emit("cosmetic", float(GameData.cosmetic(id).get("price", 0)), how + ":" + id)
 
 
 ## Owner asks to use something in the world (a cave mouth, a portal...).

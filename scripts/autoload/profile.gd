@@ -1,8 +1,8 @@
 extends Node
-## Local account profile: two character slots, the account-wide trait, saved
-## looks, the Fallen wall and settings. Phase 1-2 keep this on the player's PC.
-## Later phases move characters to the server so permadeath can't be dodged by
-## copying files.
+## Local account profile: two character slots, the account-wide trait, the
+## wardrobe of cosmetics, saved looks, the Fallen wall and settings. Phase 1-2
+## keep this on the player's PC. Later phases move characters to the server so
+## permadeath can't be dodged by copying files.
 
 const SLOTS := 2
 
@@ -12,6 +12,9 @@ var active_slot := 0
 var trait_id := ""                    # account-wide; survives death
 var trait_rerolls := 0
 var saved_looks: Array = []           # survive permadeath
+## Cosmetics: account-wide, so they survive permadeath and carry to both
+## slots. owned: ids unlocked; worn: slot -> id.
+var wardrobe := {"owned": [], "worn": {}}
 var fallen: Array = []                # memorial entries, newest first
 var settings := {"mouse_sensitivity": 0.0025, "invert_y": false, "last_ip": "127.0.0.1", "last_port": 24680}
 
@@ -140,6 +143,22 @@ func record_death(cause: String) -> void:
 	save_profile()
 
 
+## A cosmetic joins the wardrobe (bought or found). Returns false if it was
+## already there.
+func unlock_cosmetic(id: String) -> bool:
+	if not GameData.COSMETICS.has(id) or id in wardrobe.owned:
+		return false
+	wardrobe.owned.append(id)
+	save_profile()
+	return true
+
+
+## What the account wears now (only cosmetics it owns, nothing that clashes).
+func set_worn(worn: Dictionary) -> void:
+	wardrobe.worn = GameData.sanitize_worn(worn, wardrobe.owned)
+	save_profile()
+
+
 func save_look(look: Dictionary, look_name: String) -> void:
 	var l := look.duplicate()
 	l["name"] = look_name
@@ -155,7 +174,8 @@ func save_profile() -> void:
 		push_warning("Could not save profile")
 		return
 	f.store_string(JSON.stringify({"slots": slots, "active_slot": active_slot, "trait": trait_id,
-		"trait_rerolls": trait_rerolls, "saved_looks": saved_looks, "fallen": fallen, "settings": settings}, "  "))
+		"trait_rerolls": trait_rerolls, "saved_looks": saved_looks, "wardrobe": wardrobe, "fallen": fallen,
+		"settings": settings}, "  "))
 
 
 func load_profile() -> void:
@@ -177,6 +197,10 @@ func load_profile() -> void:
 	trait_id = str(data.get("trait", ""))
 	trait_rerolls = int(data.get("trait_rerolls", 0))
 	saved_looks = data.get("saved_looks", [])
+	var wr = data.get("wardrobe", {})
+	if typeof(wr) == TYPE_DICTIONARY:
+		wardrobe.owned = GameData.sanitize_owned(wr.get("owned", []))
+		wardrobe.worn = GameData.sanitize_worn(wr.get("worn", {}), wardrobe.owned)
 	fallen = data.get("fallen", [])
 	var st: Dictionary = data.get("settings", {})
 	for k in st:

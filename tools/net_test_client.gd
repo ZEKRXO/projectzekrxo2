@@ -1,5 +1,6 @@
 extends SceneTree
-## Joins a local dedicated Shard and checks replication and a networked hit:
+## Joins a local dedicated Shard and checks replication, a networked hit and a
+## wardrobe change seen through the server:
 ##   godot --headless --path . -- --server --port 24691   (in another terminal)
 ##   godot --headless --path . --script res://tools/net_test_client.gd
 
@@ -19,6 +20,7 @@ func _process(_delta: float) -> bool:
 		profile.path = "user://profile_net_test.json"
 		profile.character = {}
 		profile.create_character("NetTester")
+		profile.wardrobe = {"owned": ["headband_red", "scarf_sky"], "worn": {"head": "headband_red"}}
 		root.get_node("Net").join("127.0.0.1", 24691)
 		_t0 = Time.get_ticks_msec()
 	var w := current_scene
@@ -45,6 +47,10 @@ func _process(_delta: float) -> bool:
 		if mine.size() != 1 or w.mobs().size() < 9:
 			return _done(false, "replication")
 		var me = mine[0]
+		var dressed: bool = me.cosmetics == {"head": "headband_red"} and me.model.parts["cos_headband"].visible
+		print("[net] joined wearing %s" % str(me.cosmetics))
+		if not dressed:
+			return _done(false, "cosmetics worn at join")
 		var boars: Array = w.mobs().filter(func(m): return m.kind == "boar")
 		if boars.is_empty():
 			return _done(false, "a boar to hit")
@@ -66,7 +72,17 @@ func _process(_delta: float) -> bool:
 		var boar = w.entities.get_node_or_null(NodePath(_mob_name))
 		var hp: float = boar.hp if boar else -1.0
 		print("[net] boar hp %d -> %d (server-applied, replicated)" % [_hp0, hp])
-		return _done(boar != null and hp < _hp0, "networked hit")
+		if boar == null or hp >= _hp0:
+			return _done(false, "networked hit")
+		print("[net] networked hit: PASS")
+		var me = w.players().filter(func(p): return p.is_local())[0]
+		me.request_cosmetics({"neck": "scarf_sky"})
+		_phase = 3
+	elif _phase == 3 and elapsed > 6200:
+		var me = w.players().filter(func(p): return p.is_local())[0]
+		print("[net] now wearing %s" % str(me.cosmetics))
+		return _done(me.cosmetics == {"neck": "scarf_sky"} and me.model.parts["cos_scarf"].visible
+			and not me.model.parts["cos_headband"].visible, "wardrobe change through the server")
 	return false
 
 

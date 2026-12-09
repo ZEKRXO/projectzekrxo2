@@ -926,35 +926,35 @@ func _box(bg: Color, border: Color, bw: int) -> StyleBoxFlat:
 
 const HAIR_STYLES := ["Short Spikes", "Long Straight", "High Ponytail", "Bob", "Twin Tails", "Swept Back"]
 const EYE_SHAPES := ["Round", "Sharp", "Soft"]
-const OUTFITS := ["Long Coat", "Tunic", "Light Armour", "Mage Robe"]
 const BODY_TYPES := ["f", "m"]
 const BODY_NAMES := ["Feminine", "Masculine"]
 const SKIN_TONES := ["#ffe3d0", "#f7d2b8", "#e8b896", "#c99372", "#9c6b4e", "#6e4a36"]
 const HAIR_SWATCHES := ["#2b2733", "#f0d28a", "#d9dfee", "#8e5bb8", "#c8473f", "#5a3a2a", "#3f6fb3", "#7ad0c2", "#f3a6c8", "#101012"]
 const EYE_SWATCHES := ["#3f8ad9", "#c25a2e", "#5fbf72", "#9a66e6", "#d9a93a", "#d94a5b", "#5ad6e0", "#6b6b78"]
-const CLOTH_SWATCHES := ["#283352", "#9e2833", "#38603f", "#e6e6ef", "#2a2a30", "#6a4a8c", "#c48a3a", "#3a7fa0"]
 
 const LOOK_PRESETS := [
 	{"name": "Swordsman", "body": "m", "height": 0.55, "build": 0.5, "head": 0.5, "eye_size": 0.5, "eye_shape": 1, "hair_style": 0,
 		"hair_color": "#2b2733", "hair_color2": "#3f6fb3", "hair_gradient": false, "skin": "#ffe3d0",
-		"eye_l": "#3f8ad9", "eye_r": "#3f8ad9", "outfit": 0, "outfit_color": "#283352", "trim_color": "#e6e6ef"},
+		"eye_l": "#3f8ad9", "eye_r": "#3f8ad9"},
 	{"name": "Duelist", "body": "f", "height": 0.45, "build": 0.35, "head": 0.55, "eye_size": 0.7, "eye_shape": 0, "hair_style": 2,
 		"hair_color": "#f0d28a", "hair_color2": "#f3a6c8", "hair_gradient": true, "skin": "#f7d2b8",
-		"eye_l": "#c25a2e", "eye_r": "#c25a2e", "outfit": 1, "outfit_color": "#9e2833", "trim_color": "#e6e6ef"},
+		"eye_l": "#c25a2e", "eye_r": "#c25a2e"},
 	{"name": "Ranger", "body": "m", "height": 0.6, "build": 0.55, "head": 0.45, "eye_size": 0.45, "eye_shape": 2, "hair_style": 5,
 		"hair_color": "#d9dfee", "hair_color2": "#7ad0c2", "hair_gradient": true, "skin": "#e8b896",
-		"eye_l": "#5fbf72", "eye_r": "#5fbf72", "outfit": 2, "outfit_color": "#38603f", "trim_color": "#c48a3a"},
+		"eye_l": "#5fbf72", "eye_r": "#5fbf72"},
 	{"name": "Mystic", "body": "f", "height": 0.4, "build": 0.4, "head": 0.6, "eye_size": 0.8, "eye_shape": 0, "hair_style": 4,
 		"hair_color": "#8e5bb8", "hair_color2": "#f3a6c8", "hair_gradient": true, "skin": "#ffe3d0",
-		"eye_l": "#9a66e6", "eye_r": "#5ad6e0", "outfit": 0, "outfit_color": "#e6e6ef", "trim_color": "#6a4a8c"},
+		"eye_l": "#9a66e6", "eye_r": "#5ad6e0"},
 	{"name": "Vanguard", "body": "f", "height": 0.75, "build": 0.85, "head": 0.4, "eye_size": 0.35, "eye_shape": 1, "hair_style": 3,
 		"hair_color": "#c8473f", "hair_color2": "#101012", "hair_gradient": false, "skin": "#c99372",
-		"eye_l": "#d9a93a", "eye_r": "#d9a93a", "outfit": 2, "outfit_color": "#2a2a30", "trim_color": "#c48a3a"},
+		"eye_l": "#d9a93a", "eye_r": "#d9a93a"},
 ]
 
 
 func default_look() -> Dictionary:
-	return (LOOK_PRESETS[0] as Dictionary).duplicate()
+	var l := (LOOK_PRESETS[0] as Dictionary).duplicate()
+	l["cosmetics"] = {}
+	return l
 
 
 func random_look(rng: RandomNumberGenerator = null) -> Dictionary:
@@ -968,8 +968,203 @@ func random_look(rng: RandomNumberGenerator = null) -> Dictionary:
 		"hair_color": hair, "hair_color2": HAIR_SWATCHES[rng.randi() % HAIR_SWATCHES.size()],
 		"hair_gradient": rng.randf() < 0.35, "skin": SKIN_TONES[rng.randi() % SKIN_TONES.size()],
 		"eye_l": eye, "eye_r": eye if rng.randf() > 0.1 else EYE_SWATCHES[rng.randi() % EYE_SWATCHES.size()],
-		"outfit": rng.randi() % OUTFITS.size(), "outfit_color": CLOTH_SWATCHES[rng.randi() % CLOTH_SWATCHES.size()],
-		"trim_color": CLOTH_SWATCHES[rng.randi() % CLOTH_SWATCHES.size()]}
+		"cosmetics": {}}
+
+
+# ---------------------------------------------------------------- clothes and the wardrobe
+
+## Garment piece ids, in the order tools/blender/outfit.py writes them into the
+## avatar models' vertex colour. Append only: never reorder.
+const GARMENT_PIECES := ["tunic", "skirt", "collar", "jerkin", "belt", "buckle", "pouch", "baldric", "pants", "boots",
+	"soles", "bracers", "gloves", "rivets", "cuffs",
+	"coat", "coat_trim", "cloak", "hood", "mantle", "scarf", "pauldron", "breastplate", "tabard",
+	"circlet", "headband", "sash", "straps", "studs"]
+
+## What a garment is made of (shaders/avatar.gdshader).
+const MAT_CLOTH := 0
+const MAT_LEATHER := 1
+const MAT_METAL := 2
+const MAT_FUR := 3
+const MAT_RUBBER := 4
+const MAT_GEM := 5
+
+## Everyone wears the same clothes: piece -> [colour, trim colour, material,
+## trim material]. Looks come from cosmetics worn over them.
+const BASE_OUTFIT := {
+	"tunic": ["#5a7397", "#465c7c", MAT_CLOTH, MAT_CLOTH],
+	"skirt": ["#5a7397", "#465c7c", MAT_CLOTH, MAT_CLOTH],
+	"collar": ["#4b6283", "#3c5070", MAT_CLOTH, MAT_CLOTH],
+	"jerkin": ["#8a6141", "#5e412c", MAT_LEATHER, MAT_LEATHER],
+	"belt": ["#4f3726", "#3d2a1d", MAT_LEATHER, MAT_LEATHER],
+	"buckle": ["#bdbab1", "#bdbab1", MAT_METAL, MAT_METAL],
+	"pouch": ["#7a5537", "#62442c", MAT_LEATHER, MAT_LEATHER],
+	"baldric": ["#563c29", "#b0aca2", MAT_LEATHER, MAT_METAL],
+	"pants": ["#62646f", "#4f515a", MAT_CLOTH, MAT_CLOTH],
+	"boots": ["#6b4b35", "#523927", MAT_LEATHER, MAT_LEATHER],
+	"soles": ["#2b2520", "#2b2520", MAT_RUBBER, MAT_RUBBER],
+	"bracers": ["#7b5439", "#563b28", MAT_LEATHER, MAT_LEATHER],
+	"gloves": ["#463830", "#463830", MAT_LEATHER, MAT_LEATHER],
+	"rivets": ["#c8c3b6", "#c8c3b6", MAT_METAL, MAT_METAL],
+	"cuffs": ["#6b4b35", "#523927", MAT_LEATHER, MAT_LEATHER],
+	"straps": ["#4a3426", "#4a3426", MAT_LEATHER, MAT_LEATHER],
+	"studs": ["#c8c3b6", "#c8c3b6", MAT_METAL, MAT_METAL],
+}
+
+## Wardrobe slots: one cosmetic in each.
+const COSMETIC_SLOTS := ["outer", "shoulders", "neck", "chest", "waist", "head"]
+const COSMETIC_SLOT_NAMES := {"outer": "Outerwear", "shoulders": "Shoulders", "neck": "Neck", "chest": "Chest",
+	"waist": "Waist", "head": "Head"}
+
+## Cosmetic models (cos_<mesh> in the avatar files): their slot, the base
+## pieces they cover, and the other models they can't be worn with.
+const COSMETIC_MESHES := {
+	"coat": {"slot": "outer", "hides": ["skirt", "baldric"], "clashes": ["breastplate", "tabard", "sash", "scarf"]},
+	"cloak": {"slot": "outer", "hides": [], "clashes": []},
+	"mantle": {"slot": "shoulders", "hides": [], "clashes": ["scarf"]},
+	"pauldron": {"slot": "shoulders", "hides": [], "clashes": []},
+	"scarf": {"slot": "neck", "hides": ["collar"], "clashes": ["coat", "mantle"]},
+	"breastplate": {"slot": "chest", "hides": ["baldric", "rivets"], "clashes": ["coat"]},
+	"tabard": {"slot": "chest", "hides": ["baldric", "skirt"], "clashes": ["coat"]},
+	"sash": {"slot": "waist", "hides": ["belt", "buckle"], "clashes": ["coat"]},
+	"circlet": {"slot": "head", "hides": [], "clashes": []},
+	"headband": {"slot": "head", "hides": [], "clashes": []},
+}
+
+## Cosmetics, kept in the account's wardrobe: they survive death and carry to
+## both character slots. price > 0: sold at the Provisioner in Hearthstead.
+## drop: [monster, chance] found as a rare drop (the finder unlocks it).
+## colors: piece -> [colour, trim colour, material, trim material].
+const COSMETICS := {
+	"coat_midnight": {"name": "Midnight Longcoat", "mesh": "coat", "price": 900,
+		"colors": {"coat": ["#283149", "#c9a65e", MAT_CLOTH, MAT_CLOTH]}},
+	"coat_crimson": {"name": "Crimson Longcoat", "mesh": "coat", "price": 900,
+		"colors": {"coat": ["#7e232a", "#dccba2", MAT_CLOTH, MAT_CLOTH]}},
+	"coat_ivory": {"name": "Ivory Longcoat", "mesh": "coat", "price": 900,
+		"colors": {"coat": ["#d6d0c2", "#36476a", MAT_CLOTH, MAT_CLOTH]}},
+	"coat_shade": {"name": "Shadeweave Coat", "mesh": "coat", "drop": ["warden", 0.15],
+		"colors": {"coat": ["#1d1d24", "#7a6fc0", MAT_CLOTH, MAT_CLOTH]}},
+	"cloak_moss": {"name": "Wayfarer's Cloak", "mesh": "cloak", "price": 650,
+		"colors": {"cloak": ["#4e5f41", "#6e5940", MAT_CLOTH, MAT_LEATHER], "hood": ["#4e5f41", "#6e5940", MAT_CLOTH, MAT_CLOTH]}},
+	"cloak_dusk": {"name": "Dusk Cloak", "mesh": "cloak", "price": 650,
+		"colors": {"cloak": ["#3b3358", "#9a8cc4", MAT_CLOTH, MAT_CLOTH], "hood": ["#3b3358", "#9a8cc4", MAT_CLOTH, MAT_CLOTH]}},
+	"cloak_ember": {"name": "Ember Cloak", "mesh": "cloak", "drop": ["sporecap", 0.006],
+		"colors": {"cloak": ["#7a2f19", "#d8a24f", MAT_CLOTH, MAT_CLOTH], "hood": ["#7a2f19", "#d8a24f", MAT_CLOTH, MAT_CLOTH]}},
+	"mantle_hunter": {"name": "Hunter's Mantle", "mesh": "mantle", "price": 520,
+		"colors": {"mantle": ["#665b45", "#87705a", MAT_LEATHER, MAT_FUR], "pauldron": ["#b0a790", "#b0a790", MAT_METAL, MAT_METAL]}},
+	"mantle_wolf": {"name": "Wolfskin Mantle", "mesh": "mantle", "drop": ["wolf", 0.006],
+		"colors": {"mantle": ["#6c5541", "#c4bdb1", MAT_LEATHER, MAT_FUR], "pauldron": ["#c9c2ae", "#c9c2ae", MAT_METAL, MAT_METAL]}},
+	"pauldron_steel": {"name": "Steel Pauldron", "mesh": "pauldron", "price": 320,
+		"colors": {"pauldron": ["#c3c5c8", "#b5975a", MAT_METAL, MAT_METAL]}},
+	"scarf_red": {"name": "Red Scarf", "mesh": "scarf", "price": 90,
+		"colors": {"scarf": ["#8e2024", "#8e2024", MAT_CLOTH, MAT_CLOTH]}},
+	"scarf_sky": {"name": "Sky Scarf", "mesh": "scarf", "price": 90,
+		"colors": {"scarf": ["#4f7ea6", "#4f7ea6", MAT_CLOTH, MAT_CLOTH]}},
+	"scarf_briar": {"name": "Briar Scarf", "mesh": "scarf", "drop": ["thorn_slime", 0.008],
+		"colors": {"scarf": ["#4c6a2b", "#4c6a2b", MAT_CLOTH, MAT_CLOTH]}},
+	"breastplate_steel": {"name": "Steel Breastplate", "mesh": "breastplate", "price": 680,
+		"colors": {"breastplate": ["#c1c3c6", "#3f2b1e", MAT_METAL, MAT_LEATHER]}},
+	"breastplate_bronze": {"name": "Hollow Bronze Plate", "mesh": "breastplate", "drop": ["hollow", 0.01],
+		"colors": {"breastplate": ["#b5844c", "#2b2019", MAT_METAL, MAT_LEATHER]}},
+	"tabard_hearth": {"name": "Hearthstead Tabard", "mesh": "tabard", "price": 450,
+		"colors": {"tabard": ["#7b2026", "#d2ae62", MAT_CLOTH, MAT_CLOTH]}},
+	"tabard_azure": {"name": "Azure Tabard", "mesh": "tabard", "price": 450,
+		"colors": {"tabard": ["#283f6a", "#e6e1d6", MAT_CLOTH, MAT_CLOTH]}},
+	"sash_violet": {"name": "Violet Sash", "mesh": "sash", "price": 110,
+		"colors": {"sash": ["#5a2f6c", "#5a2f6c", MAT_CLOTH, MAT_CLOTH]}},
+	"sash_gold": {"name": "Saffron Sash", "mesh": "sash", "price": 110,
+		"colors": {"sash": ["#b7862f", "#b7862f", MAT_CLOTH, MAT_CLOTH]}},
+	"circlet_silver": {"name": "Silver Circlet", "mesh": "circlet", "price": 380,
+		"colors": {"circlet": ["#d2d4d8", "#3fb1da", MAT_METAL, MAT_GEM]}},
+	"circlet_warden": {"name": "Warden's Circlet", "mesh": "circlet", "drop": ["warden", 0.35],
+		"colors": {"circlet": ["#d6b05a", "#7b4fff", MAT_METAL, MAT_GEM]}},
+	"headband_red": {"name": "Red Headband", "mesh": "headband", "price": 60,
+		"colors": {"headband": ["#9b2327", "#9b2327", MAT_CLOTH, MAT_CLOTH]}},
+	"headband_black": {"name": "Black Headband", "mesh": "headband", "price": 60,
+		"colors": {"headband": ["#222226", "#222226", MAT_CLOTH, MAT_CLOTH]}},
+}
+
+
+func cosmetic(id: String) -> Dictionary:
+	return COSMETICS.get(id, {})
+
+
+func cosmetic_slot(id: String) -> String:
+	var c := cosmetic(id)
+	return "" if c.is_empty() else str(COSMETIC_MESHES[c.mesh].slot)
+
+
+## Cosmetics in a wardrobe slot, in catalogue order.
+func cosmetics_for_slot(slot: String) -> Array:
+	var out := []
+	for id in COSMETICS:
+		if cosmetic_slot(id) == slot:
+			out.append(id)
+	return out
+
+
+## Whether two cosmetics can't be worn together (same slot, or models that clip).
+func cosmetics_clash(a: String, b: String) -> bool:
+	var ca := cosmetic(a)
+	var cb := cosmetic(b)
+	if ca.is_empty() or cb.is_empty() or a == b:
+		return false
+	if cosmetic_slot(a) == cosmetic_slot(b):
+		return true
+	return str(cb.mesh) in COSMETIC_MESHES[ca.mesh].clashes or str(ca.mesh) in COSMETIC_MESHES[cb.mesh].clashes
+
+
+## A worn set (slot -> id) cleaned up: real cosmetics in their own slots, and
+## nothing that clashes with something worn before it.
+func sanitize_worn(raw: Variant, owned: Variant = null) -> Dictionary:
+	var out := {}
+	if typeof(raw) != TYPE_DICTIONARY:
+		return out
+	for slot in COSMETIC_SLOTS:
+		var id := str((raw as Dictionary).get(slot, ""))
+		if cosmetic_slot(id) != slot:
+			continue
+		if owned != null and not id in owned:
+			continue
+		var ok := true
+		for other in out.values():
+			if cosmetics_clash(id, other):
+				ok = false
+		if ok:
+			out[slot] = id
+	return out
+
+
+## A list of cosmetic ids cleaned up (unknown ids and repeats dropped).
+func sanitize_owned(raw: Variant) -> Array:
+	var out := []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for id in raw:
+		if COSMETICS.has(str(id)) and not str(id) in out:
+			out.append(str(id))
+	return out
+
+
+## Town folk: a few random cosmetics (each slot by chance, no clashes).
+func random_worn(rng: RandomNumberGenerator, chance := 0.45) -> Dictionary:
+	var raw := {}
+	for slot in COSMETIC_SLOTS:
+		var ids := cosmetics_for_slot(slot)
+		if not ids.is_empty() and rng.randf() < chance:
+			raw[slot] = ids[rng.randi() % ids.size()]
+	return sanitize_worn(raw)
+
+
+## Rare cosmetic finds for a monster kind ("hollow": anything in the boss dungeon).
+func cosmetic_drops(mob_kind: String, dungeon: bool, rng: RandomNumberGenerator) -> Array:
+	var out := []
+	for id in COSMETICS:
+		var d: Array = COSMETICS[id].get("drop", [])
+		if d.is_empty():
+			continue
+		if (str(d[0]) == mob_kind or (str(d[0]) == "hollow" and dungeon)) and rng.randf() < float(d[1]):
+			out.append(id)
+	return out
 
 
 ## Fill any missing keys (older saves, network data) from the default look.
@@ -984,31 +1179,11 @@ func sanitize_look(look: Dictionary) -> Dictionary:
 	out.body = "m" if str(out.body) == "m" else "f"
 	out.eye_shape = clampi(int(out.eye_shape), 0, EYE_SHAPES.size() - 1)
 	out.hair_style = clampi(int(out.hair_style), 0, HAIR_STYLES.size() - 1)
-	out.outfit = clampi(int(out.outfit), 0, OUTFITS.size() - 1)
 	out.hair_gradient = bool(out.hair_gradient)
-	for k in ["hair_color", "hair_color2", "skin", "eye_l", "eye_r", "outfit_color", "trim_color"]:
+	for k in ["hair_color", "hair_color2", "skin", "eye_l", "eye_r"]:
 		var v := str(out[k])
 		out[k] = v if Color.html_is_valid(v) else str(default_look()[k])
-	for k in ["pants", "boots", "accent"]:
-		if look.has(k) and Color.html_is_valid(str(look[k])):
-			out[k] = str(look[k])
+	out.cosmetics = sanitize_worn(look.get("cosmetics", {}))
 	return out
 
 
-## Mobs reuse the body builder through a palette turned into a look.
-func look_from_palette(key: String) -> Dictionary:
-	var p: Dictionary = PALETTES[key]
-	var l := default_look()
-	l.skin = p.skin.to_html(false)
-	l.hair_color = p.hair.to_html(false)
-	l.outfit_color = p.coat.to_html(false)
-	l.trim_color = p.trim.to_html(false)
-	l.eye_l = p.eyes.to_html(false)
-	l.eye_r = p.eyes.to_html(false)
-	l.eye_shape = 1
-	l.hair_style = 3
-	l.build = 0.6
-	l["pants"] = p.pants.to_html(false)
-	l["boots"] = p.boots.to_html(false)
-	l["accent"] = p.accent.to_html(false)
-	return l

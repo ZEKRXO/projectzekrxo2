@@ -181,16 +181,8 @@ func _toon(color: Color) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/char.gdshader")
 	m.set_shader_parameter("albedo", color)
-	m.set_shader_parameter("shade_tint", Color(0.55, 0.58, 0.82).lerp(color, 0.3))
-	m.set_shader_parameter("shadow_lift", 0.1)
 	m.set_shader_parameter("rim_strength", 0.25)
-	var o := ShaderMaterial.new()
-	o.shader = load("res://shaders/outline.gdshader")
-	o.set_shader_parameter("thickness", 0.005 * clampf(_height, 0.8, 2.0) / maxf(_unit, 0.0001))
-	o.set_shader_parameter("outline_color", color.darkened(0.8))
-	o.set_shader_parameter("fade_height", _height * 1.3 + 0.4)
 	m.set_shader_parameter("fade_height", _height * 1.3 + 0.4)
-	m.next_pass = o
 	_mats.append(m)
 	return m
 

@@ -201,6 +201,18 @@ func _on_feedback(kind: String, value: float, extra: String) -> void:
 				toast("Bought %s  ·  -%d Aur" % [GameData.item_name({"id": extra.substr(7)}), int(value)], GameData.UI_GOLD, extra.substr(7))
 			elif extra.begins_with("sold:"):
 				toast("Sold  ·  +%d Aur" % int(value), GameData.UI_GOLD, "aur")
+			elif extra == "far":
+				toast("Cosmetics are sold at the Provisioner in Hearthstead", GameData.UI_DANGER)
+		"cosmetic":
+			var how := extra.get_slice(":", 0)
+			var c := GameData.cosmetic(extra.get_slice(":", 1))
+			if c.is_empty():
+				return
+			if how == "found":
+				banner("Rare find: %s" % c.name, 2)
+				toast("%s  ·  added to your wardrobe" % c.name, GameData.UI_GOLD)
+			else:
+				toast("Bought %s  ·  -%d Aur  ·  in your wardrobe" % [c.name, int(value)], GameData.UI_GOLD)
 		"gate":
 			banner("The way into %s opens" % Dungeon.ROOM_NAMES[int(value) + 1], 4)
 		"zone":

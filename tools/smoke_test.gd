@@ -34,6 +34,7 @@ func _start() -> void:
 	profile.character = {}
 	profile.fallen = []
 	profile.trait_id = "monster_hunter"
+	profile.wardrobe = {"owned": [], "worn": {}}
 	profile.create_character("Tester", {}, "sword")
 	root.get_node("Net").host(24690)
 
@@ -268,6 +269,7 @@ func _process(_delta: float) -> bool:
 				var profile := root.get_node("Profile")
 				_check(not profile.has_character(), "permadeath wiped the character")
 				_check(profile.fallen.size() == 1 and profile.fallen[0].name == "Tester", "memorial added to Fallen wall")
+				_check("scarf_red" in profile.wardrobe.owned, "the wardrobe survives death")
 				var bag_left := false
 				for c in _world.entities.get_children():
 					if _is_loot(c) and c.tier == 9:
@@ -371,6 +373,21 @@ func _bag_and_hollow(p) -> void:
 			var before: int = p.aur
 			p.srv_sell(_slot_of(p, "bow"))
 			_check(_slot_of(p, "bow") < 0 and p.aur > before, "selling a bow pays out (%d Aur)" % (p.aur - before))
+			# The wardrobe: a cosmetic bought here is the account's; only owned
+			# ones can be worn, and pieces that clash don't go on together.
+			var prof := root.get_node("Profile")
+			var aur0: int = p.aur
+			p.srv_buy_cosmetic("scarf_red")
+			_check("scarf_red" in p.owned_cosmetics and "scarf_red" in prof.wardrobe.owned
+				and p.aur == aur0 - int(gd.COSMETICS["scarf_red"].price), "the Provisioner sells a scarf into the wardrobe")
+			p.request_cosmetics({"neck": "scarf_red", "outer": "coat_midnight"})
+			_check(p.cosmetics == {"neck": "scarf_red"} and prof.wardrobe.worn == {"neck": "scarf_red"},
+				"only cosmetics you own can be worn")
+			_check(p.model.parts["cos_scarf"].visible and not p.model.parts["cos_coat"].visible, "the scarf shows on the body")
+			p.owned_cosmetics.append("coat_midnight")
+			p.srv_set_cosmetics({"neck": "scarf_red", "outer": "coat_midnight"})
+			_check(p.cosmetics == {"outer": "coat_midnight"}, "a long coat and a scarf don't go on together")
+			p.srv_set_cosmetics({"neck": "scarf_red"})
 			# Dropping: lands at your feet, not picked straight back up.
 			var pi := _slot_of(p, "potion")
 			p.srv_drop(pi)

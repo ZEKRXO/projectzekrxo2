@@ -7,10 +7,12 @@ Universal Base Characters (CC0); everything else is built here:
 
 * the realistic head is cut away and replaced by an anime head (face drawn
   by shaders/face.gdshader through the head's UVs) and six hair styles,
-* every outfit piece is a shell grown out of the body (so it bends exactly
-  like the skin under it) or a skirt/coat-tail lofted from the waist,
-* every body face carries a region id in its vertex colour so the game can
-  hide skin that an outfit covers.
+* the base outfit every character wears and the cosmetics that go over it
+  are built in outfit.py (shells grown out of the body, lofted skirts and
+  tails, hull boots, straps, piping, buckles), with ambient occlusion baked
+  into their vertex colour,
+* every body face carries a region id in its vertex colour red (and baked
+  occlusion in green) so the game can hide skin that clothing covers.
 
 Run (Blender 4.2+ or the `bpy` module, tested with bpy 5.3):
     python tools/blender/avatar.py <folder with Superhero_*_FullBody.gltf>
@@ -207,6 +209,9 @@ def prepare_body(body):
     me = body.body.data
     bm = bmesh.new()
     bm.from_mesh(me)
+    # The import splits vertices along UV seams; weld them so garments grown
+    # from the skin have no open seams.
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1e-5)
     bm.verts.ensure_lookup_table()
     wts = weights_of(bm, body.groups)
     slim(body, bm, wts)
@@ -536,94 +541,6 @@ def dome(body, name, bone, t, size, lift, out_dir, tilt=0.0, segs=16, rings=6, p
     return ob
 
 
-# ------------------------------------------------------------------ outfits
-
-def build_outfits(body):
-    B = body.bones
-    female = body.sex == "f"
-    waist_z = B["spine_01"][0].z + 0.02
-    knee_z = B["calf_l"][0].z
-    ankle_z = B["foot_l"][0].z
-    hip_z = B["pelvis"][0].z
-
-    # --- shared pieces
-    def sleeve_to(t_end):
-        def pick(reg, f, body):
-            if reg in (CHEST, BELLY, UPPERARM, FOREARM_A):
-                return True
-            if reg == FOREARM_B:
-                return bone_t_face(body, f, side_bone(f, "lowerarm")) < t_end
-            return False
-        return pick
-
-    # Long-sleeved shirt (under coats and armour)
-    shell(body, "shirt", sleeve_to(0.92), 0.004, smooth_iters=4)
-    # Short-sleeved tunic top: sleeves to mid upper arm
-    shell(body, "tunic", lambda reg, f, b: reg in (CHEST, BELLY) or
-          (reg == UPPERARM and bone_t_face(b, f, side_bone(f, "upperarm")) < 0.55), 0.006, smooth_iters=4)
-    # Coat body: thicker, sleeves to the wrist
-    shell(body, "coat", sleeve_to(0.97), 0.011, smooth_iters=6,
-          fatten=lambda v: 0.004 if v.co.z < waist_z else 0.0)
-    # Robe top: loose sleeves that flare toward the wrist
-    def robe_fat(v):
-        for side in ("_l", "_r"):
-            h, tl = B["lowerarm" + side]
-            if (v.co - h).length < (tl - h).length + 0.05 and abs(v.co.x) > abs(h.x) - 0.02:
-                t = body.t_along("lowerarm" + side, v.co)
-                return 0.004 + 0.03 * t * t
-        return 0.006 if v.co.z < waist_z else 0.002
-    shell(body, "robe", sleeve_to(1.0), 0.008, smooth_iters=6, fatten=robe_fat)
-
-    # Trousers: hips to ankle
-    shell(body, "pants", in_regions(HIPS, THIGH_A, THIGH_B, CALF_A, CALF_B), 0.005, smooth_iters=4,
-          fatten=lambda v: 0.003 if v.co.z < knee_z else 0.0)
-    # Boots: foot + lower calf, chunky and toe-less
-    def boot_pick(reg, f, b):
-        if reg == FEET:
-            return True
-        if reg in (CALF_A, CALF_B):
-            return bone_t_face(b, f, side_bone(f, "calf")) > 0.38
-        return False
-    shell(body, "boots", boot_pick, 0.012, smooth_iters=10,
-          fatten=lambda v: 0.006 if v.co.z < ankle_z + 0.03 else 0.002)
-    # Gloves and fingerless wraps
-    shell(body, "gloves", in_regions(HANDS), 0.0025, smooth_iters=1, solid=0.0)
-    def bracer_pick(reg, f, b):
-        if reg == FOREARM_B:
-            return bone_t_face(b, f, side_bone(f, "lowerarm")) > 0.6
-        return False
-    shell(body, "bracers", bracer_pick, 0.014, smooth_iters=3)
-    # Breastplate: chest and belly, rigid-looking thick shell
-    shell(body, "breastplate", lambda reg, f, b: reg in (CHEST, BELLY) and f.calc_center_median().z > waist_z - 0.03,
-          0.022, smooth_iters=12)
-    # Greaves over the shins
-    def greave_pick(reg, f, b):
-        if reg in (CALF_A, CALF_B):
-            c = f.calc_center_median()
-            t = bone_t_face(b, f, side_bone(f, "calf"))
-            return 0.12 < t < 0.75 and c.y < b.bones[side_bone(f, "calf")][0].y + 0.02
-        return False
-    shell(body, "greaves", greave_pick, 0.02, smooth_iters=6)
-
-    # --- lofted pieces
-    loft_skirt(body, "coat_tails", waist_z - 0.02, knee_z - 0.04, 0.10, arc=(-150, 150), thigh_follow=0.75, wavy=0.0)
-    loft_skirt(body, "tunic_skirt", waist_z - 0.02, hip_z - 0.26, 0.08, thigh_follow=0.88, wavy=0.04, offset=0.03)
-    loft_skirt(body, "robe_skirt", waist_z - 0.02, ankle_z + 0.03, 0.2, thigh_follow=0.55, calf_follow=0.25, wavy=0.03)
-
-    # --- bands and plates
-    ring_band(body, "belt", waist_z - 0.035, 0.045, 0.02, {"pelvis": 0.6, "spine_01": 0.4}, bulge=0.004)
-    ring_band(body, "sash", waist_z + 0.015, 0.07, 0.016, {"spine_01": 0.7, "pelvis": 0.3}, bulge=0.006)
-    nh = B["neck_01"][0]
-    ring_band(body, "collar", nh.z + 0.01, 0.045, 0.01, {"neck_01": 0.6, "spine_03": 0.4}, bulge=0.004, z_band=0.015,
-              max_x=0.075)
-    for side in ("l", "r"):
-        limb_ring(body, "cuff_" + side, "lowerarm_" + side, 0.88, 0.016, 0.04)
-        sx = 1.0 if side == "l" else -1.0
-        dome(body, "pauldron_" + side, "upperarm_" + side, 0.12, (0.085, 0.08, 0.06), 0.035,
-             Vector((sx * 0.4, 0, 1)).normalized(), tilt=-28 * sx, plates=2)
-    return
-
-
 # ------------------------------------------------------------------ head and hair
 
 HEAD_SCALE = Vector((0.62, 0.80, 0.74))   # old head-space units -> metres (x, y up, z depth), Godot axes
@@ -702,10 +619,13 @@ def finalize_rigid(ob, body, bone, uv_from_head_space=None):
     return ob
 
 
-def build_head_and_hair(body):
+def build_head(body):
     hp = anime_head()
     head = hp.finish(1)
-    finalize_rigid(head, body, "Head", uv_from_head_space=True)
+    return finalize_rigid(head, body, "Head", uv_from_head_space=True)
+
+
+def build_hair(body):
     for s in range(6):
         h = cp.build_hair(s)
         finalize_rigid(h, body, "Head", uv_from_head_space=True)
@@ -728,13 +648,22 @@ def export(body, path):
 
 
 def main():
+    import outfit  # noqa: E402  (imports this module back for its helpers)
     src = sys.argv[-1]
     os.makedirs(OUT_DIR, exist_ok=True)
     for sex, fname in (("f", "Superhero_Female_FullBody.gltf"), ("m", "Superhero_Male_FullBody.gltf")):
         body = Body(os.path.join(src, fname), sex)
         prepare_body(body)
-        build_outfits(body)
-        build_head_and_hair(body)
+        head = build_head(body)
+        # The base outfit everyone wears, its shading baked with the body
+        # (before any cosmetic or hair is there to shadow it), then joined
+        # into one mesh: one draw for the whole outfit.
+        pieces = outfit.base_outfit(body)
+        outfit.bake_ao(pieces + [body.body])
+        outfit.join(pieces, "outfit")
+        # Cosmetics over it, one mesh each.
+        outfit.bake_ao(outfit.cosmetics(body, head), isolate=True)
+        build_hair(body)
         export(body, os.path.join(OUT_DIR, "avatar_%s.glb" % sex))
 
 

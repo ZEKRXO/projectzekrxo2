@@ -1,10 +1,16 @@
 class_name Avatar
 extends Node3D
 ## A humanoid body for players and town folk: one of the skinned avatar bodies
-## (assets/models/avatar_*.glb, built by tools/blender/avatar.py), dressed and
-## coloured from a look dictionary and animated by an AnimationTree that
-## layers locomotion, an upper-body pose (guard, aim, cast) and one-shot
-## actions that crossfade into each other.
+## (assets/models/avatar_*.glb, built by tools/blender/avatar.py), wearing the
+## clothes everyone wears plus the cosmetics in look.cosmetics, coloured from a
+## look dictionary and animated by an AnimationTree that layers locomotion, an
+## upper-body pose (guard, aim, cast) and one-shot actions that crossfade into
+## each other.
+##
+## Bodies are lit like the world (shaders/avatar*.gdshader). Materials are
+## shared by every avatar wearing the same thing; skin and hair colours and
+## the hit flash, Art glow and death dissolve are per-character instance
+## uniforms.
 ##
 ## Out of a fight a player stands at ease: the weapon rides on the back (daggers
 ## at the small of the back) and the idle is relaxed; anything that looks like
@@ -25,25 +31,15 @@ const LIB := "h"
 enum { R_NECK, R_CHEST, R_BELLY, R_HIPS, R_UPPERARM, R_FOREARM_A, R_FOREARM_B, R_HANDS, R_THIGH_A, R_THIGH_B,
 	R_CALF_A, R_CALF_B, R_FEET }
 
-## Outfits: which pieces show, the colour role of each, and the skin they hide.
-const OUTFIT_DEFS := [
-	{"name": "Long Coat", "pieces": {"coat": "outfit", "coat_tails": "outfit", "collar": "trim", "belt": "leather",
-		"pants": "pants", "boots": "boots", "gloves": "leather", "cuff_l": "trim", "cuff_r": "trim"},
-		"hide": [R_CHEST, R_BELLY, R_UPPERARM, R_FOREARM_A, R_FOREARM_B, R_HANDS, R_HIPS, R_THIGH_A, R_THIGH_B,
-			R_CALF_A, R_CALF_B, R_FEET]},
-	{"name": "Tunic", "pieces": {"tunic": "outfit", "tunic_skirt": "outfit", "sash": "trim", "pants": "pants",
-		"boots": "boots", "bracers": "leather"},
-		"hide": [R_CHEST, R_BELLY, R_HIPS, R_THIGH_A, R_THIGH_B, R_CALF_A, R_CALF_B, R_FEET]},
-	{"name": "Light Armour", "pieces": {"shirt": "outfit", "breastplate": "metal", "pauldron_l": "metal",
-		"pauldron_r": "metal", "tunic_skirt": "outfit", "greaves": "metal", "belt": "leather", "pants": "pants",
-		"boots": "boots", "gloves": "leather"},
-		"hide": [R_CHEST, R_BELLY, R_UPPERARM, R_FOREARM_A, R_FOREARM_B, R_HANDS, R_HIPS, R_THIGH_A, R_THIGH_B,
-			R_CALF_A, R_CALF_B, R_FEET]},
-	{"name": "Mage Robe", "pieces": {"robe": "outfit", "robe_skirt": "outfit", "sash": "trim", "collar": "trim",
-		"cuff_l": "trim", "cuff_r": "trim", "boots": "boots"},
-		"hide": [R_CHEST, R_BELLY, R_UPPERARM, R_FOREARM_A, R_FOREARM_B, R_HIPS, R_THIGH_A, R_THIGH_B,
-			R_CALF_A, R_CALF_B, R_FEET]},
-]
+## Skin the clothes everyone wears always cover (never drawn): only the neck,
+## the hands and the head show.
+const CLOTHED := [R_CHEST, R_BELLY, R_HIPS, R_UPPERARM, R_FOREARM_A, R_FOREARM_B, R_THIGH_A, R_THIGH_B,
+	R_CALF_A, R_CALF_B, R_FEET]
+
+## Fine detail maps for the garment shader (tools/textures/gen_char_textures.py).
+const CHAR_TEX := {"tex_cloth": "res://assets/textures/char/cloth.png",
+	"tex_leather": "res://assets/textures/char/leather.png", "tex_metal": "res://assets/textures/char/metal.png",
+	"tex_strand": "res://assets/textures/char/strand.png"}
 
 ## Bones the upper-body layer owns.
 const UPPER := ["spine_01", "spine_02", "spine_03", "neck_01", "Head", "clavicle_l", "clavicle_r",
@@ -58,6 +54,12 @@ const SPRINT_NATURAL := 6.2
 ## Idle clip per weapon stance.
 const STANCE_IDLE := {"unarmed": "Idle_Loop", "1h": "Sword_Idle", "2h": "Sword_Idle", "bow": "Idle_Loop",
 	"staff": "Sword_Idle"}
+## The ready stance (weapon in hand, standing still) takes the arms from the
+## stance clip but stands this far back up toward the relaxed idle: the clip
+## alone is a deep crouch, which read as ducking down whenever a fight began.
+const READY_UPRIGHT := 0.6
+const LOWER := ["pelvis", "spine_01", "spine_02", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r",
+	"ball_l", "ball_r"]
 
 ## Weapons are modelled along +Y with the grip at the origin; the grip frame
 ## in each hand comes from the animation library (see build_anim_library.gd).
@@ -79,9 +81,13 @@ var tree: AnimationTree
 var _pivot: Node3D
 var _shape: AvatarShape
 var parts := {}                    # mesh name -> MeshInstance3D
-var _mats: Array[ShaderMaterial] = []
+var _mats: Array[ShaderMaterial] = []   # gear materials (blades, bows, staves)
+var _fx_parts: Array[GeometryInstance3D] = []   # visible body parts, for the instance effects
 var _face: ShaderMaterial
-var _body_mat: ShaderMaterial
+var _back_push := 0.0                # how far a cloak or coat pushes the stowed weapon out
+
+## Materials every avatar shares, by what they show.
+static var _shared := {}
 var _hand_r: BoneAttachment3D
 var _hand_l: BoneAttachment3D
 var _back: BoneAttachment3D
@@ -189,12 +195,22 @@ func _make_body(bt: String) -> void:
 	skeleton.add_child(_shape)
 
 
+## Wear another set of cosmetics (slot -> id): re-dress without reloading the
+## body, and refit the stowed weapon over the new clothes.
+func set_cosmetics(worn: Dictionary) -> void:
+	look["cosmetics"] = GameData.sanitize_worn(worn)
+	if skeleton == null:
+		return
+	apply_look()
+	set_weapon(weapon_kind, dual)
+
+
 ## Re-dress and re-colour from `look` without reloading the body: the creator
 ## calls this on every slider move.
 func apply_look() -> void:
 	for mi in parts.values():
 		(mi as MeshInstance3D).visible = false
-	_mats.clear()
+	_fx_parts.clear()
 	_build_materials()
 	_pivot.scale = Vector3.ONE * lerpf(0.93, 1.06, float(look.get("height", 0.5)))
 	_shape.build = float(look.get("build", 0.5))
@@ -209,59 +225,70 @@ func _c(key: String, fallback := Color.WHITE) -> Color:
 	return Color.html(v) if Color.html_is_valid(v) else fallback
 
 
-func _mat(color: Color, outline := 0.0055, shade := Color(0.62, 0.64, 0.86)) -> ShaderMaterial:
+## A material for hand-held gear.
+func _mat(color: Color, metal := 0.0) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/char.gdshader")
 	m.set_shader_parameter("albedo", color)
-	m.set_shader_parameter("shade_tint", shade.lerp(color, 0.28))
-	if outline > 0.0:
-		var o := ShaderMaterial.new()
-		o.shader = load("res://shaders/outline.gdshader")
-		o.set_shader_parameter("thickness", outline)
-		o.set_shader_parameter("outline_color", color.darkened(0.78))
-		m.next_pass = o
+	m.set_shader_parameter("metal", metal)
 	_mats.append(m)
 	return m
 
 
-func _role_color(role: String) -> Color:
-	match role:
-		"outfit":
-			return _c("outfit_color", Color(0.16, 0.2, 0.32))
-		"trim":
-			return _c("trim_color", Color(0.92, 0.94, 0.97))
-		"pants":
-			return _c("pants", _c("outfit_color").darkened(0.55).lerp(Color(0.14, 0.13, 0.16), 0.5))
-		"boots":
-			return _c("boots", Color(0.3, 0.21, 0.15))
-		"leather":
-			return _c("accent", Color(0.36, 0.25, 0.18)).lerp(Color(0.33, 0.23, 0.17), 0.7)
-		"metal":
-			return Color(0.8, 0.83, 0.88).lerp(_c("trim_color"), 0.12)
-	return Color.WHITE
+## The garment material for a colour set (piece -> [colour, trim colour,
+## material, trim material], see GameData.BASE_OUTFIT), shared by everyone
+## who wears the same thing.
+static func garment_material(key: String, colors: Dictionary) -> ShaderMaterial:
+	if _shared.has(key):
+		return _shared[key]
+	var pal := PackedColorArray()
+	var trim := PackedColorArray()
+	pal.resize(32)
+	trim.resize(32)
+	for piece in colors:
+		var i := GameData.GARMENT_PIECES.find(piece)
+		if i < 0 or i >= 32:
+			continue
+		var e: Array = colors[piece]
+		var a := Color.html(str(e[0])).srgb_to_linear()
+		var b := Color.html(str(e[1])).srgb_to_linear()
+		# Raw floats (the uniform has no colour hint): linear rgb, kind in alpha.
+		pal[i] = Color(a.r, a.g, a.b, (float(e[2]) + 0.1) / 8.0)
+		trim[i] = Color(b.r, b.g, b.b, (float(e[3]) + 0.1) / 8.0)
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/avatar.gdshader")
+	m.set_shader_parameter("pal", pal)
+	m.set_shader_parameter("pal_trim", trim)
+	for k in CHAR_TEX:
+		m.set_shader_parameter(k, load(CHAR_TEX[k]))
+	_shared[key] = m
+	return m
+
+
+static func _shared_mat(key: String, shader: String) -> ShaderMaterial:
+	if not _shared.has(key):
+		var m := ShaderMaterial.new()
+		m.shader = load(shader)
+		if key == "hair":
+			m.set_shader_parameter("tex_strand", load(CHAR_TEX.tex_strand))
+		_shared[key] = m
+	return _shared[key]
 
 
 func _build_materials() -> void:
 	var skin := _c("skin", Color(1.0, 0.88, 0.8))
-	var outfit: Dictionary = OUTFIT_DEFS[clampi(int(look.get("outfit", 0)), 0, OUTFIT_DEFS.size() - 1)]
-	# Skin
-	_body_mat = _mat(skin, 0.005, Color(0.86, 0.6, 0.62))
-	_body_mat.set_shader_parameter("shadow_lift", 0.12)
-	_body_mat.set_shader_parameter("use_regions", 1.0)
+	# Skin: only what the clothes leave bare
 	var mask := 0
-	for r in outfit.hide:
+	for r in CLOTHED:
 		mask |= 1 << int(r)
-	_body_mat.set_shader_parameter("hide_mask", mask)
-	var ol: ShaderMaterial = _body_mat.next_pass
-	ol.set_shader_parameter("use_regions", 1.0)
-	ol.set_shader_parameter("hide_mask", mask)
-	_show("body", _body_mat)
-	# Face
+	var body := _show("body", _shared_mat("skin", "res://shaders/avatar_skin.gdshader"))
+	if body:
+		body.set_instance_shader_parameter("skin", skin)
+		body.set_instance_shader_parameter("hide_mask", mask)
+	# Face: its own material (eyes, blinks and expressions are per character)
 	_face = ShaderMaterial.new()
 	_face.shader = load("res://shaders/face.gdshader")
 	_face.set_shader_parameter("skin", skin)
-	_face.set_shader_parameter("shade_tint", Color(0.95, 0.7, 0.72).lerp(skin, 0.4))
-	_face.set_shader_parameter("shadow_lift", 0.42)
 	_face.set_shader_parameter("masculine", 1.0 if body_type == "m" else 0.0)
 	_face.set_shader_parameter("eye_l", _c("eye_l"))
 	_face.set_shader_parameter("eye_r", _c("eye_r"))
@@ -272,40 +299,46 @@ func _build_materials() -> void:
 	_face.set_shader_parameter("lips", skin.darkened(0.35).lerp(Color(0.75, 0.3, 0.32), 0.4))
 	_face.set_shader_parameter("eye_size", lerpf(0.86, 1.18, float(look.get("eye_size", 0.5))))
 	_face.set_shader_parameter("eye_shape", int(look.get("eye_shape", 0)))
-	var fo := ShaderMaterial.new()
-	fo.shader = load("res://shaders/outline.gdshader")
-	fo.set_shader_parameter("thickness", 0.0045)
-	fo.set_shader_parameter("outline_color", skin.darkened(0.7))
-	_face.next_pass = fo
 	_show("head", _face)
 	# Hair
-	var hm := _mat(hair, 0.0045, Color(0.5, 0.52, 0.8))
-	if bool(look.get("hair_gradient", false)):
-		hm.set_shader_parameter("albedo2", _c("hair_color2", hair))
-		hm.set_shader_parameter("gradient", 1.0)
-	hm.set_shader_parameter("sheen", 0.55)
-	hm.set_shader_parameter("rim_strength", 0.3)
-	_show("hair_%d" % clampi(int(look.get("hair_style", 0)), 0, 5), hm)
-	# Outfit pieces, one material per colour role
-	var by_role := {}
-	for piece in outfit.pieces:
-		var role: String = outfit.pieces[piece]
-		if not by_role.has(role):
-			var m := _mat(_role_color(role), 0.0055)
-			if role == "metal":
-				m.set_shader_parameter("metal", 1.0)
-				m.set_shader_parameter("rim_strength", 0.45)
-			by_role[role] = m
-		_show(piece, by_role[role])
+	var hm := _show("hair_%d" % clampi(int(look.get("hair_style", 0)), 0, 5),
+		_shared_mat("hair", "res://shaders/avatar_hair.gdshader"))
+	if hm:
+		hm.set_instance_shader_parameter("albedo", hair)
+		hm.set_instance_shader_parameter("albedo2", _c("hair_color2", hair))
+		hm.set_instance_shader_parameter("gradient", 1.0 if bool(look.get("hair_gradient", false)) else 0.0)
+	# Cosmetics, and the clothes everyone wears minus what they cover
+	var hides := 0
+	_back_push = 0.0
+	var worn: Dictionary = look.get("cosmetics", {})
+	for slot in worn:
+		var id := str(worn[slot])
+		var c := GameData.cosmetic(id)
+		if c.is_empty():
+			continue
+		_show("cos_" + str(c.mesh), garment_material("cos:" + id, c.colors))
+		for piece in GameData.COSMETIC_MESHES[c.mesh].hides:
+			hides |= 1 << GameData.GARMENT_PIECES.find(piece)
+		match str(c.mesh):
+			"cloak":
+				_back_push = maxf(_back_push, 0.045)
+			"coat", "mantle":
+				_back_push = maxf(_back_push, 0.025)
+	var outfit := _show("outfit", garment_material("outfit", GameData.BASE_OUTFIT))
+	if outfit:
+		outfit.set_instance_shader_parameter("hide_pieces", hides)
 
 
-func _show(part: String, mat: Material) -> void:
+## Show a part with a material; returns it (null if the model lacks it).
+func _show(part: String, mat: Material) -> MeshInstance3D:
 	var mi: MeshInstance3D = parts.get(part)
 	if mi == null:
-		return
+		return null
 	mi.visible = true
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_fx_parts.append(mi)
+	return mi
 
 
 # ---------------------------------------------------------------- animation tree
@@ -337,13 +370,25 @@ func _build_tree(scene: Node3D) -> void:
 	_grip_l = lib.get_meta("grip_l", Transform3D.IDENTITY)
 	var bt := AnimationNodeBlendTree.new()
 
-	# Idle per stance
+	# Idle per stance (a ready stance stands partly upright, see READY_UPRIGHT)
 	var idle := AnimationNodeTransition.new()
-	idle.xfade_time = 0.3
+	idle.xfade_time = 0.4
 	var stances := ["unarmed", "1h", "2h", "bow", "staff"]
 	for i in stances.size():
-		idle.add_input(stances[i])
-		bt.add_node("idle_" + stances[i], _anim(STANCE_IDLE[stances[i]]))
+		var st: String = stances[i]
+		idle.add_input(st)
+		if STANCE_IDLE[st] == "Sword_Idle":
+			var up := AnimationNodeBlend2.new()
+			up.filter_enabled = true
+			for b in LOWER:
+				up.set_filter_path(NodePath("Armature/Skeleton3D:" + b), true)
+			bt.add_node("idle_" + st, up)
+			bt.add_node("idle_%s_ready" % st, _anim("Sword_Idle"))
+			bt.add_node("idle_%s_tall" % st, _anim("Idle_Loop"))
+			bt.connect_node("idle_" + st, 0, "idle_%s_ready" % st)
+			bt.connect_node("idle_" + st, 1, "idle_%s_tall" % st)
+		else:
+			bt.add_node("idle_" + st, _anim(STANCE_IDLE[st]))
 	bt.add_node("idle", idle)
 	for i in stances.size():
 		bt.connect_node("idle", i, "idle_" + stances[i])
@@ -444,6 +489,8 @@ func _build_tree(scene: Node3D) -> void:
 		_p(t[0] + "/transition_request", t[1])
 	_p("gait_speed/scale", 1.0)
 	_p("speed/scale", 1.0)
+	for st in ["1h", "2h", "staff"]:
+		_p("idle_%s/blend_amount" % st, READY_UPRIGHT)
 
 
 func _p(param: String, value: Variant) -> void:
@@ -681,6 +728,7 @@ func set_weapon(kind: String, dual_wield := false) -> void:
 	for n in [_weapon_r, _weapon_l]:
 		if n:
 			n.queue_free()
+	_mats.clear()
 	_weapon_r = null
 	_weapon_l = null
 	_arrow = null
@@ -753,7 +801,7 @@ func _sheath_for(kind: String, left: bool) -> Array:
 	var hips := skeleton.get_bone_global_rest(skeleton.find_bone("pelvis"))
 	var shoulder_y := skeleton.get_bone_global_rest(skeleton.find_bone("clavicle_r")).origin.y
 	var side := 1.0 if left else -1.0
-	var back_z := chest.origin.z - 0.215
+	var back_z := chest.origin.z - 0.215 - _back_push      # clear of a cloak or coat
 	var bone := chest
 	var parent: Node3D = _back
 	var xf := Transform3D.IDENTITY
@@ -763,7 +811,8 @@ func _sheath_for(kind: String, left: bool) -> Array:
 			bone = hips
 			parent = _waist
 			xf = Transform3D(_flat_basis(Vector3(-side, -0.22, 0.0).normalized()),
-				Vector3(side * 0.13, hips.origin.y + (0.03 if left else 0.08), hips.origin.z - 0.205 - (0.025 if left else 0.0)))
+				Vector3(side * 0.13, hips.origin.y + (0.03 if left else 0.08),
+					hips.origin.z - 0.205 - (0.025 if left else 0.0) - _back_push * 0.6))
 		"greatsword":
 			xf = Transform3D(_flat_basis(Vector3(-side * 0.4, -1.0, 0.0).normalized()),
 				Vector3(side * 0.18, shoulder_y + 0.14, back_z - 0.02))
@@ -816,12 +865,14 @@ func _make_blade(hand: Node3D, grip: Transform3D, kind: String) -> Node3D:
 	holder.name = "Weapon"
 	hand.add_child(holder)
 	holder.transform = grip
-	var steel := _mat(Color(0.86, 0.9, 0.95), 0.004)
-	steel.set_shader_parameter("metal", 1.2)
-	steel.set_shader_parameter("rim_strength", 0.6)
+	var steel := _mat(Color(0.8, 0.82, 0.85), 1.0)
+	steel.set_shader_parameter("roughness", 0.3)
+	steel.set_shader_parameter("rim_strength", 0.0)
 	blade_mat = steel
-	var guard_m := _mat(_c("trim_color", Color(0.8, 0.7, 0.4)), 0.004)
-	var grip_m := _mat(Color(0.25, 0.18, 0.14), 0.003)
+	var guard_m := _mat(Color(0.72, 0.6, 0.36), 1.0)
+	guard_m.set_shader_parameter("rim_strength", 0.0)
+	var grip_m := _mat(Color(0.25, 0.18, 0.14))
+	grip_m.set_shader_parameter("roughness", 0.62)
 	for pair in [["blade", steel], ["guard", guard_m], ["grip", grip_m]]:
 		var m := Parts.get_mesh("w_%s_%s" % [kind, pair[0]])
 		if m:
@@ -841,9 +892,11 @@ func _make_bow() -> Node3D:
 	var string_side := -Vector3.UP
 	string_side = (string_side - limb * string_side.dot(limb)).normalized()
 	holder.transform = Transform3D(Basis(string_side.cross(limb), string_side, limb), _grip_l.origin)
-	var wood := _mat(Color(0.45, 0.3, 0.19), 0.004)
+	var wood := _mat(Color(0.45, 0.3, 0.19))
+	wood.set_shader_parameter("roughness", 0.55)
 	blade_mat = wood
-	var trim := _mat(_c("trim_color", Color(0.85, 0.75, 0.45)), 0.004)
+	var trim := _mat(Color(0.3, 0.21, 0.15))
+	trim.set_shader_parameter("roughness", 0.65)
 	for pair in [["w_bow_limbs", wood], ["w_bow_grip", trim]]:
 		var m := Parts.get_mesh(pair[0])
 		if m:
@@ -851,7 +904,7 @@ func _make_bow() -> Node3D:
 			mi.mesh = m
 			mi.material_override = pair[1]
 			holder.add_child(mi)
-	var string_mat := _mat(Color(0.95, 0.93, 0.86), 0.0)
+	var string_mat := _mat(Color(0.95, 0.93, 0.86))
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.004
 	cyl.bottom_radius = 0.004
@@ -870,7 +923,7 @@ func _make_bow() -> Node3D:
 	if am:
 		var mi := MeshInstance3D.new()
 		mi.mesh = am
-		mi.material_override = _mat(Color(0.62, 0.48, 0.32), 0.003)
+		mi.material_override = _mat(Color(0.62, 0.48, 0.32))
 		_arrow.add_child(mi)
 	_arrow.visible = false
 	return holder
@@ -881,7 +934,8 @@ func _make_staff() -> Node3D:
 	holder.name = "Staff"
 	_hand_r.add_child(holder)
 	holder.transform = _grip_r
-	var wood := _mat(Color(0.36, 0.24, 0.16), 0.004)
+	var wood := _mat(Color(0.36, 0.24, 0.16))
+	wood.set_shader_parameter("roughness", 0.6)
 	blade_mat = wood
 	var shaft := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
@@ -894,8 +948,8 @@ func _make_staff() -> Node3D:
 	shaft.position = Vector3(0, 0.35, 0)
 	holder.add_child(shaft)
 	# Head: a ring cradling a glowing crystal
-	var trim := _mat(_c("trim_color", Color(0.85, 0.75, 0.45)), 0.004)
-	trim.set_shader_parameter("metal", 1.0)
+	var trim := _mat(Color(0.8, 0.68, 0.42), 1.0)
+	trim.set_shader_parameter("rim_strength", 0.0)
 	var ring := MeshInstance3D.new()
 	var tor := TorusMesh.new()
 	tor.inner_radius = 0.06
@@ -909,7 +963,8 @@ func _make_staff() -> Node3D:
 	var pr := PrismMesh.new()
 	pr.size = Vector3(0.07, 0.16, 0.07)
 	crystal.mesh = pr
-	var cm := _mat(Color(0.55, 0.85, 1.0), 0.0)
+	var cm := _mat(Color(0.55, 0.85, 1.0))
+	cm.set_shader_parameter("roughness", 0.15)
 	cm.set_shader_parameter("emission", Color(0.25, 0.6, 0.9))
 	crystal.material_override = cm
 	crystal.position = Vector3(0, 1.22, 0)
@@ -1030,12 +1085,13 @@ func _update_fx(delta: float) -> void:
 	if key == _fx_last:
 		return
 	_fx_last = key
-	for m in _mats + [_face]:
-		if m == null:
-			continue
+	for mi in _fx_parts:
+		mi.set_instance_shader_parameter("flash", _flash * 0.7)
+		mi.set_instance_shader_parameter("glow", _glow)
+		mi.set_instance_shader_parameter("glow_color", _glow_color)
+		mi.set_instance_shader_parameter("fade", fade)
+	for m in _mats:
 		m.set_shader_parameter("flash", _flash * 0.7)
 		m.set_shader_parameter("glow", _glow)
 		m.set_shader_parameter("glow_color", _glow_color)
 		m.set_shader_parameter("fade", fade)
-		if m.next_pass:
-			(m.next_pass as ShaderMaterial).set_shader_parameter("fade", fade)

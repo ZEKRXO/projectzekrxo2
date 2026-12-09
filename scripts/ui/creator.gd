@@ -107,7 +107,10 @@ func _build_preview() -> void:
 
 func _rebuild_model() -> void:
 	var dual := (trait_pick == "twin_blades" and weapon == "sword") or (trait_pick == "twin_fangs" and weapon == "dagger")
-	_model.build(look, weapon, dual)
+	# Everyone wears the same clothes; the account's wardrobe goes over them.
+	var l := look.duplicate()
+	l["cosmetics"] = Profile.wardrobe.worn
+	_model.build(l, weapon, dual)
 
 
 func _show_trait(t: String, final: bool) -> void:
@@ -194,7 +197,6 @@ func _build_panel() -> void:
 		_slider(col, k[0], k[1])
 	_cycle(col, "eye_shape", "Eye shape", GameData.EYE_SHAPES)
 	_cycle(col, "hair_style", "Hair", GameData.HAIR_STYLES)
-	_cycle(col, "outfit", "Outfit", GameData.OUTFITS)
 
 	_header(col, "Colours", 18)
 	_swatches(col, "skin", "Skin", GameData.SKIN_TONES)
@@ -211,8 +213,6 @@ func _build_panel() -> void:
 	_swatches(col, "hair_color2", "Hair tips", GameData.HAIR_SWATCHES)
 	_swatches(col, "eye_l", "Left eye", GameData.EYE_SWATCHES)
 	_swatches(col, "eye_r", "Right eye", GameData.EYE_SWATCHES)
-	_swatches(col, "outfit_color", "Outfit", GameData.CLOTH_SWATCHES)
-	_swatches(col, "trim_color", "Trim", GameData.CLOTH_SWATCHES)
 
 	_header(col, "Starting weapon", 18)
 	var wrow := HBoxContainer.new()

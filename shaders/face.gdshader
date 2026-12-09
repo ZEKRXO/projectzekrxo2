@@ -2,10 +2,12 @@
 // pupil, two highlights, heavy upper lash with an outer flick, lower lash),
 // brows, mouth and blush. UV holds head-space x+0.5 and 1-y, UV2.x holds
 // head-space z (the face is at z < 0), all in the head kit's units.
+// Lit like the world (soft wrapped light for skin); the eyes keep a little
+// light of their own so they read at a distance.
 shader_type spatial;
-render_mode specular_disabled;
+render_mode cull_back, diffuse_lambert_wrap, specular_schlick_ggx;
 
-#include "res://shaders/toon_light.gdshaderinc"
+#include "res://shaders/avatar_fx.gdshaderinc"
 
 uniform vec4 skin : source_color = vec4(1.0, 0.88, 0.8, 1.0);
 uniform vec4 eye_l : source_color = vec4(0.25, 0.55, 0.85, 1.0);
@@ -22,17 +24,6 @@ uniform float mouth_open = 0.0;
 uniform float angry = 0.0;            // brows knit down (attacking, hurt)
 uniform float blush = 0.35;
 uniform float masculine = 0.0;        // lighter lashes, straighter brows, less blush
-uniform vec4 rim_color : source_color = vec4(1.0, 0.97, 0.92, 1.0);
-uniform float rim_strength = 0.18;
-uniform float flash = 0.0;
-uniform vec4 glow_color : source_color = vec4(0.42, 0.88, 0.82, 1.0);
-uniform float glow = 0.0;
-uniform float fade = 0.0;
-uniform vec4 emission : source_color = vec4(0.0, 0.0, 0.0, 1.0);
-
-varying float world_y;
-
-float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 
 // Coverage of a signed distance (negative inside), antialiased.
 float cov(float d) {
@@ -41,19 +32,16 @@ float cov(float d) {
 }
 
 void vertex() {
-	world_y = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y - NODE_POSITION_WORLD.y;
+	FX_VERTEX
 }
 
 void fragment() {
-	if (fade > 0.0) {
-		float n = hash(floor(UV * 60.0 + vec2(world_y * 13.0)));
-		if (world_y < fade * 2.4 - 0.2 + n * 0.25) {
-			discard;
-		}
+	if (fx_cut(fx_y, fx_p)) {
+		discard;
 	}
 	vec2 p = vec2(UV.x - 0.5, 1.0 - UV.y);   // glTF flips V
 	float front = smoothstep(-0.05, -0.08, UV2.x);
-	vec3 col = skin.rgb;
+	vec3 col = skin.rgb * 0.84;               // as the body's skin (avatar_skin)
 	vec3 glow_add = vec3(0.0);
 
 	// ---- blush and mouth (under everything)
@@ -125,15 +113,9 @@ void fragment() {
 	col = mix(col, brow.rgb, cov(brow_d) * front);
 
 	ALBEDO = col;
-	ROUGHNESS = 1.0;
-	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
-	float rim = pow(clamp(1.0 - ndv, 0.0, 1.0), 4.0);
-	EMISSION = emission.rgb + glow_add + rim_color.rgb * col * rim * rim_strength + vec3(flash);
-	if (glow > 0.0) {
-		EMISSION += glow_color.rgb * glow * (0.25 + 1.4 * rim);
-	}
-	if (fade > 0.0) {
-		float edge = smoothstep(0.12, 0.0, abs(world_y - (fade * 2.4 - 0.2)));
-		EMISSION += vec3(0.75, 0.92, 1.0) * edge * 3.0;
-	}
+	ROUGHNESS = mix(0.6, 0.25, sclera);       // wet eyes catch the light
+	SPECULAR = mix(0.32, 0.6, sclera);
+	RIM = 0.18;
+	RIM_TINT = 0.5;
+	EMISSION = glow_add + fx_emission(clamp(dot(NORMAL, VIEW), 0.0, 1.0), fx_y);
 }
