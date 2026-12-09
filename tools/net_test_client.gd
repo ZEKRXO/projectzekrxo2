@@ -6,7 +6,7 @@ extends SceneTree
 var _started := false
 var _t0 := 0
 var _phase := 0
-var _husk_name := ""
+var _mob_name := ""
 var _hp0 := 0.0
 
 
@@ -30,11 +30,14 @@ func _process(_delta: float) -> bool:
 		if mine.size() != 1 or w.mobs().size() < 9:
 			return _done(false, "replication")
 		var me = mine[0]
-		var husk = w.mobs().filter(func(m): return m.kind == "husk")[0]
-		_husk_name = husk.name
-		_hp0 = husk.hp
-		# Teleport next to a husk, face it and send a heavy hit to the server.
-		me.global_position = husk.global_position + Vector3(0, 0, 1.6)
+		var boars: Array = w.mobs().filter(func(m): return m.kind == "boar")
+		if boars.is_empty():
+			return _done(false, "a boar to hit")
+		var boar = boars[0]
+		_mob_name = boar.name
+		_hp0 = boar.hp
+		# Teleport next to a boar, face it and send a heavy hit to the server.
+		me.global_position = boar.global_position + Vector3(0, 0, 1.6)
 		me.net_pos = me.global_position
 		me.facing = 0.0
 		_phase = 1
@@ -43,10 +46,10 @@ func _process(_delta: float) -> bool:
 		me._send_hit("sp", 0)
 		_phase = 2
 	elif _phase == 2 and elapsed > 4600:
-		var husk = w.entities.get_node_or_null(NodePath(_husk_name))
-		var hp: float = husk.hp if husk else -1.0
-		print("[net] husk hp %d -> %d (server-applied, replicated)" % [_hp0, hp])
-		return _done(husk != null and hp < _hp0, "networked hit")
+		var boar = w.entities.get_node_or_null(NodePath(_mob_name))
+		var hp: float = boar.hp if boar else -1.0
+		print("[net] boar hp %d -> %d (server-applied, replicated)" % [_hp0, hp])
+		return _done(boar != null and hp < _hp0, "networked hit")
 	return false
 
 

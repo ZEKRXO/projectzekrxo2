@@ -424,6 +424,10 @@ func _build_tree(scene: Node3D) -> void:
 	bt.connect_node("output", 0, "speed")
 	tree.tree_root = bt
 	tree.active = true
+	# A Transition outputs nothing (the bind pose) until it is asked for a
+	# state, so start every one on its first input.
+	for t: Array in [["idle", "unarmed"], ["gait", "idle"], ["air", "ground"], ["pose", "guard"], ["act", "a"]]:
+		_p(t[0] + "/transition_request", t[1])
 	_p("gait_speed/scale", 1.0)
 	_p("speed/scale", 1.0)
 

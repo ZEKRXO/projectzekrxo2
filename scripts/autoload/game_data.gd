@@ -30,7 +30,7 @@ const ART_CHARGE_PER_HIT := 0.18        # seconds of charge added to every Art p
 const ART_CHARGE_PER_PARRY := 0.6
 const AGGRESSOR_TIME := 600.0           # 10 minutes
 const COMBAT_TIME := 30.0               # PvP blocks safe-zone protection for 30 s
-const SAFE_ZONE_RADIUS := 20.0
+const SAFE_ZONE_RADIUS := 60.0        # inside Hearthstead's walls
 const XP_PER_LEVEL := 100               # level n needs n * this
 
 enum Guard { NONE, BLOCK, PARRY }

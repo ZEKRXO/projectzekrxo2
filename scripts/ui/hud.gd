@@ -5,12 +5,14 @@ extends CanvasLayer
 ## death sequence.
 
 const LensMenu := preload("res://scripts/ui/lens.gd")
+const FloorMap := preload("res://scripts/ui/floor_map.gd")
 const DeathScreen := preload("res://scripts/ui/death_screen.gd")
 
 var world: Node
 var canvas: Control
 var lens: Control
 var death: Control
+var map: Control
 var help_visible := true
 
 var _hp_ghost := 1.0
@@ -33,6 +35,10 @@ func _ready() -> void:
 	lens = LensMenu.new()
 	lens.hud = self
 	add_child(lens)
+	map = FloorMap.new()
+	map.hud = self
+	add_child(map)
+	FloorMap.start_render()
 	death = DeathScreen.new()
 	death.hud = self
 	add_child(death)
@@ -64,7 +70,7 @@ func _process(delta: float) -> void:
 		if safe != _last_safe:
 			_last_safe = safe
 			banner("Entered Hearthstead  ·  Safe zone" if safe else "Leaving safe zone  ·  PvP active", 0 if safe else 3)
-		p.input_enabled = not lens.visible and not death.visible
+		p.input_enabled = not lens.visible and not death.visible and not map.visible
 	else:
 		_had_player = false
 	canvas.queue_redraw()
@@ -79,6 +85,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			lens.toggle()
 		else:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		get_viewport().set_input_as_handled()
+	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_M and player() and not death.visible:
+		map.toggle()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and event.physical_keycode == KEY_F1:
 		help_visible = not help_visible
@@ -121,6 +130,7 @@ func _draw_hud() -> void:
 		_draw_status(c, p)
 		_draw_party(c, p)
 		_draw_compass(c, p, size)
+		_draw_minimap(c, p, size)
 		_draw_arts(c, p, size)
 		_draw_boss(c, p, size)
 		_draw_lock(c, p)
@@ -256,16 +266,67 @@ func _draw_compass(c: Control, p: Player, size: Vector2) -> void:
 			c.draw_line(Vector2(px, y + 10), Vector2(px, y + 22), Color(0.2, 0.24, 0.3, a * 0.6), 1.5)
 	# Waystone and arena markers on the strip
 	_compass_marker(c, p, Vector3.ZERO, heading, x, y, w, fov, GameData.UI_ACCENT)
-	_compass_marker(c, p, WorldBuilder.ARENA, heading, x, y, w, fov, Color(0.7, 0.5, 1.0))
+	_compass_marker(c, p, WorldBuilder.ARENA, heading, x, y, w, fov, Settlements.ACCENT)
 	c.draw_colored_polygon(PackedVector2Array([Vector2(x + w * 0.5 - 6, y + 34), Vector2(x + w * 0.5 + 6, y + 34), Vector2(x + w * 0.5, y + 27)]), GameData.UI_TEXT_DARK)
 	# Zone status pill
 	var safe := Vector2(p.global_position.x, p.global_position.z).length() < GameData.SAFE_ZONE_RADIUS
-	var txt := "FLOOR 1  ·  HEARTHSTEAD  ·  SAFE" if safe else "FLOOR 1  ·  THE WILDS  ·  PVP ACTIVE"
+	var region := Layout.region_name(Vector2(p.global_position.x, p.global_position.z)).to_upper()
+	var txt := "FLOOR 1  ·  HEARTHSTEAD  ·  SAFE" if safe else "%s  ·  PVP ACTIVE" % region
 	var col := GameData.UI_ACCENT if safe else GameData.UI_DANGER
 	var pill := Rect2(size.x - 28 - 300, y + 42, 300, 26)
 	c.draw_style_box(_panel_box(Color(0.08, 0.1, 0.14, 0.55), 13), pill)
 	c.draw_circle(Vector2(pill.position.x + 16, pill.position.y + 13), 5, col)
 	c.draw_string(_font(), Vector2(pill.position.x + 28, pill.position.y + 19), txt, HORIZONTAL_ALIGNMENT_LEFT, 268, 16, Color(1, 1, 1, 0.95))
+
+
+## A round minimap under the compass: the floor map around you, north up,
+## with your heading, party members and the Waystone.
+func _draw_minimap(c: Control, p: Player, size: Vector2) -> void:
+	var tex := FloorMap.poll()
+	if tex == null:
+		return
+	var r := 92.0
+	var ctr := Vector2(size.x - 28 - r - 8, 26 + 34 + 42 + 26 + 16 + r)
+	var view := 110.0                       # metres from centre to edge
+	var me := Vector2(p.global_position.x, p.global_position.z)
+	var pts := PackedVector2Array()
+	var uvs := PackedVector2Array()
+	var cols := PackedColorArray()
+	for k in 48:
+		var a := TAU * k / 48.0
+		var d := Vector2(cos(a), sin(a))
+		pts.append(ctr + d * r)
+		uvs.append(FloorMap.to_uv(me + d * view))
+		cols.append(Color.WHITE)
+	c.draw_circle(ctr, r + 5.0, Color(0.96, 0.97, 0.99, 0.55))
+	c.draw_circle(ctr, r + 1.0, Color(0.1, 0.12, 0.16, 0.9))
+	c.draw_polygon(pts, cols, uvs, tex)
+	c.draw_arc(ctr, r + 2.5, 0, TAU, 64, Color(1, 1, 1, 0.9), 2.0, true)
+	var to_px := func(w: Vector2) -> Vector2: return ctr + (w - me) / view * r
+	var ws: Vector2 = to_px.call(Layout.TOWN)
+	if ws.distance_to(ctr) < r - 6.0:
+		c.draw_colored_polygon(PackedVector2Array([ws + Vector2(0, -7), ws + Vector2(5, 0), ws + Vector2(0, 7), ws + Vector2(-5, 0)]), GameData.UI_ACCENT)
+	if world:
+		for other in world.players():
+			if other != p and not other.dead:
+				var op: Vector2 = to_px.call(Vector2(other.global_position.x, other.global_position.z))
+				if op.distance_to(ctr) < r - 4.0:
+					c.draw_circle(op, 4.0, Color(0.4, 0.75, 1.0))
+		for m in world.mobs():
+			if m.dead:
+				continue
+			var mp: Vector2 = to_px.call(Vector2(m.global_position.x, m.global_position.z))
+			if mp.distance_to(ctr) < r - 4.0:
+				c.draw_circle(mp, 5.0 if m.is_boss else 2.6, Color(0.95, 0.3, 0.25, 0.9))
+	var yaw := p._cam_yaw
+	var f := Vector2(-sin(yaw), -cos(yaw))
+	var sd := Vector2(-f.y, f.x)
+	var arrow := PackedVector2Array([ctr + f * 10.0, ctr - f * 6.0 + sd * 6.5, ctr - f * 2.5, ctr - f * 6.0 - sd * 6.5])
+	c.draw_colored_polygon(arrow, Color(1.0, 0.86, 0.3))
+	arrow.append(arrow[0])
+	c.draw_polyline(arrow, Color(0.15, 0.1, 0.05), 1.5)
+	c.draw_string(_font(), ctr + Vector2(-8, -r + 18), "N", HORIZONTAL_ALIGNMENT_CENTER, 16, 15, GameData.UI_DANGER)
+	c.draw_string(_font(false), ctr + Vector2(-r, r + 22), "M  map", HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, 14, Color(1, 1, 1, 0.75))
 
 
 func _compass_marker(c: Control, p: Player, target: Vector3, heading: float, x: float, y: float, w: float, fov: float, col: Color) -> void:
@@ -378,7 +439,7 @@ func _draw_help(c: Control, size: Vector2) -> void:
 	elif p and p.weapon_kind == "staff":
 		lmb = "LMB cast"
 	var lines := ["WASD move  ·  Space jump  ·  Shift tap dodge, hold sprint", lmb + "  ·  R special  ·  F block, tap to parry",
-		"Hold 1-4 charge Art, release when full  ·  Q / MMB lock on", "Tab the Lens  ·  Esc free mouse  ·  F1 hide help"]
+		"Hold 1-4 charge Art, release when full  ·  Q / MMB lock on", "Tab the Lens  ·  M map  ·  Esc free mouse  ·  F1 hide help"]
 	var y := size.y - 24.0 - lines.size() * 20
 	c.draw_style_box(_panel_box(Color(0.08, 0.1, 0.14, 0.45), 10), Rect2(18, y - 20, 470, lines.size() * 20 + 12))
 	for l in lines:

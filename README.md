@@ -6,9 +6,15 @@ if they die. Inspired by the feel of the VR-MMO anime genre, with every name,
 place, screen and asset our own.
 
 Phases done: **1 fight & die** and **2 creator, traits, Sigils and stats**,
-plus a polish pass (rigged animation, Art effects, the bow, the map).
+a polish pass, and a **big overhaul**: Floor 1 rebuilt as a round floating
+island, monsters instead of people, reworked combat and bow, a mage staff,
+townsfolk and animals, and a floor map.
 
-![Hearthstead from above](docs/screenshots/map_01_town.jpg)
+![Floor 1 from the south](docs/screenshots/ov_floor.jpg)
+
+![Hearthstead's plaza](docs/screenshots/ov_plaza.jpg)
+
+![Hearthstead from above](docs/screenshots/ov_town.jpg)
 
 ![Fighting an Ashen Husk](docs/screenshots/02_slash.jpg)
 
@@ -44,10 +50,46 @@ godot --headless --path . -- --server --port 24680
 | Arts (charged skills) | Hold 1-4, release when the ring is full | D-pad |
 | Lock on | Q or middle mouse | R3 |
 | The Lens (menu) | Tab | Start |
+| Floor map | M | |
 | Free the mouse | Esc | |
 
 Inputs are buffered for a moment, so you can queue the next hit, a dodge or
 the R attack while the current swing finishes.
+
+## What's in the big overhaul
+
+- **Floor 1 is a round island floating above a sea of cloud**, laid out
+  like the reference map: walled **Hearthstead** in the south-west (four
+  gates, avenues, a ring street, a market round the Waystone), dirt roads out
+  to **Millbrook**, **Fernhill** (windmill, wheat fields) and **Pinehollow**,
+  the river from a waterfall in the **Greyback Peaks** down to **Mirror Lake**
+  and over the edge, stone bridges, ponds, seven forests, the **Elder Watch
+  Ruins**, the **Skyward Overlook**, the **Warden's Ring** arena and the
+  **Spire Gate** tower in the north-east, with glowing pylons round the rim.
+- **A new look**: a painted terrain shader (meadow tones and wildflowers,
+  brown earth and rock up the peaks, snow only on the tips, worn dirt roads,
+  cobbles, ploughed fields), clear water with depth colour, ripples and foam,
+  CC0 trees, bushes and flowers that sway, houses assembled from a medieval
+  village kit, toon lighting under a low western sun, and colour grading that
+  no longer washes the distance out.
+- **Life on the floor** (for looks only, nothing to fight): merchants behind
+  the stalls, guards at the gates, townsfolk walking and chatting, farmers in
+  the fields, villagers, cows, horses and donkeys at pasture, and deer and
+  foxes that bolt when you come close.
+- **Floor map (M) and a minimap**, painted from the real terrain with every
+  tree and roof, place names, you and the other players. The HUD names the
+  region you're in.
+- **Combat**: swings stay planted (no more sliding forward on every hit),
+  moves are timed so the blade lands exactly on the hit, with heavier wind-ups
+  and clearer hit reactions.
+- **Bow**: hold to draw and aim, release to shoot, a charged shot, Tri-Shot,
+  and the Arts Piercing Arrow, Arrow Rain, Backstep Shot and Sky Lance.
+- **Staff (new mage weapon)**: Arcane Bolt combo, Arcane Burst, a Fireball
+  special, and the Arts Frost Nova, Healing Light, Chain Lightning and Meteor.
+- **Monsters instead of people**: Tusked Boars that paw the ground and
+  charge, Grey Wolf packs, Moss and Thornback Slimes, Sporecaps, and the
+  floor boss, **The Hollow Warden**, a crystal-antlered stag. Every big
+  attack shows a warning on the ground first.
 
 ## What's in the polish pass
 

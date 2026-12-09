@@ -325,6 +325,9 @@ func _build_tree(scene: Node3D, ap: AnimationPlayer) -> void:
 	bt.connect_node("output", 0, "speed")
 	tree.tree_root = bt
 	tree.active = true
+	# Transitions output nothing (the bind pose) until asked for a state.
+	tree.set("parameters/loco/transition_request", _loco)
+	tree.set("parameters/act/transition_request", "a")
 	_p("loco_speed/scale", 1.0)
 	_p("speed/scale", 1.0)
 

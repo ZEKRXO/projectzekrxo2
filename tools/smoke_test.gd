@@ -86,7 +86,8 @@ func _ranged_and_specials(p) -> void:
 	_fly(1.2)
 	# Dagger: Fang Trio slices that miss fly on as air slashes.
 	p.srv_set_weapon("dagger")
-	p.global_position = Vector3(60, 0.3, -20)
+	var terrain = load("res://scripts/world/terrain.gd")
+	p.global_position = Vector3(40, terrain.height_at(40.0, 90.0) + 0.3, 90)
 	p.facing = PI * 0.5
 	var n: int = _world.resolve_attack(p, gd.attack_def("dagger", "sp"), 0)
 	_check(n == 0 and _world._projectiles.size() == 1 and _world._projectiles[0].kind == "air_slash",
@@ -246,7 +247,7 @@ func _process(_delta: float) -> bool:
 					_check(_ai_seen.size() > 0, "monster AI states seen: %s" % ", ".join(_ai_seen.keys()))
 					p.max_hp = _ai_max
 					p.hp = _ai_max
-					p.global_position = Vector3(0, 0.3, 4)
+					p.global_position = Vector3(0, 2.3, 4)
 					p.net_pos = p.global_position
 					_step = 1
 		5:

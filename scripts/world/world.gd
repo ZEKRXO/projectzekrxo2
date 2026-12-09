@@ -4,7 +4,7 @@ extends Node3D
 ## the path. Also the server's combat resolver.
 
 const HUD_SCRIPT := preload("res://scripts/ui/hud.gd")
-const ARENA_CENTER := Vector3(0, 0, -120)
+const ARENA_CENTER := Vector3(262, 0, -222)    # Layout.ARENA
 
 var entities: Node3D
 var spawner: MultiplayerSpawner
@@ -27,11 +27,17 @@ func _ready() -> void:
 	spawner.spawn_path = spawner.get_path_to(entities)
 	spawner.spawn_function = _spawn_entity
 
+	if DisplayServer.get_name() != "headless":
+		var life := FloorLife.new()
+		life.name = "FloorLife"
+		life.world = self
+		add_child(life)
+
 	intro_cam = Camera3D.new()
-	intro_cam.position = Vector3(18, 9, 24)
-	intro_cam.far = 2500
+	intro_cam.position = Vector3(-30, 46, 92)
+	intro_cam.far = 4000
 	add_child(intro_cam)
-	intro_cam.look_at(Vector3(0, 2, -20))
+	intro_cam.look_at(Vector3(40, 10, -60))
 	intro_cam.current = true
 
 	if not Net.dedicated and DisplayServer.get_name() != "headless":
@@ -138,7 +144,8 @@ func srv_spawn_player(info: Dictionary) -> void:
 		mastery[k] = clampi(int(m_in.get(k, 0)), 0, GameData.mastery_xp_for(GameData.MASTERY_MAX))
 	_player_serial[id] = int(_player_serial.get(id, 0)) + 1
 	var ang := randf() * TAU
-	var pos := Vector3(cos(ang), 0, sin(ang)) * randf_range(4.0, 7.0) + Vector3(0, 0.2, 0)
+	var pos := Vector3(cos(ang), 0, sin(ang)) * randf_range(4.0, 7.0)
+	pos.y = Terrain.height_at(pos.x, pos.z) + 0.3
 	var look_in: Dictionary = info.get("look", {}) if typeof(info.get("look")) == TYPE_DICTIONARY else {}
 	spawner.spawn({"t": "player", "id": id, "serial": _player_serial[id], "name": char_name,
 		"level": lvl, "xp": maxi(int(info.get("xp", 0)), 0), "pos": pos, "facing": 0.0,
@@ -154,25 +161,20 @@ func _on_peer_left(id: int) -> void:
 			p.queue_free()
 
 
-## Monster camps of Floor 1: [kind, centre, count].
-const CAMPS := [
-	["boar", Vector3(-16, 0, -36), 2], ["boar", Vector3(18, 0, -46), 2], ["boar", Vector3(-40, 0, -28), 1],
-	["boar", Vector3(42, 0, -34), 1],
-	["slime", Vector3(-30, 0, -56), 3], ["sporecap", Vector3(30, 0, -64), 2],
-	["wolf", Vector3(-12, 0, -78), 3], ["wolf", Vector3(36, 0, -86), 2],
-	["thorn_slime", Vector3(-38, 0, -88), 2],
-]
-
-
 func _spawn_all_mobs() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
-	var camps: Array = CAMPS
-	for c in camps:
+	for c in Layout.CAMPS:
+		var centre: Vector2 = c[1]
 		for i in int(c[2]):
-			var off := Vector3(rng.randf_range(-3.5, 3.5), 0, rng.randf_range(-3.5, 3.5))
-			_spawn_mob(str(c[0]), (c[1] as Vector3) + off + Vector3(0, 0.3, 0))
-	_spawn_mob("warden", ARENA_CENTER + Vector3(0, 0.3, -6))
+			var p := centre
+			for _try in 12:
+				p = centre + Vector2(rng.randf_range(-4.0, 4.0), rng.randf_range(-4.0, 4.0))
+				if not Terrain.is_wet(p.x, p.y, 1):
+					break
+			_spawn_mob(str(c[0]), Vector3(p.x, Terrain.at(p) + 0.3, p.y))
+	var arena := Layout.ARENA + Vector2(0, -6)
+	_spawn_mob("warden", Vector3(arena.x, Terrain.at(arena) + 0.3, arena.y))
 
 
 func _spawn_mob(kind: String, pos: Vector3) -> void:
