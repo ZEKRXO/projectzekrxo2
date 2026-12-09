@@ -15,9 +15,9 @@ extends Node3D
 const CH := 16.0
 const CH_FAR := 32.0
 const NEAR := 64.0
-const PER_CHUNK := 1150
-const PER_CHUNK_FAR := 700
-const FAR_SCALE := 1.5
+const PER_CHUNK := 1500
+const PER_CHUNK_FAR := 1100
+const FAR_SCALE := 1.6
 const BUILDS_PER_FRAME := 2
 
 ## How far grass reaches (m), from the graphics settings.
@@ -150,9 +150,9 @@ func _build(k: Vector3i) -> MultiMeshInstance3D:
 		var x := x0 + rng.randf() * size
 		var z := z0 + rng.randf() * size
 		var roll := rng.randf()
-		var s := rng.randf_range(0.65, 1.2) * (FAR_SCALE if far else 1.0)
+		var s := rng.randf_range(0.8, 1.25) * (FAR_SCALE if far else 1.0)
 		var yaw := rng.randf() * TAU
-		var tall := rng.randf_range(0.55, 1.15)
+		var tall := rng.randf_range(0.7, 1.2)
 		var tint := rng.randf_range(0.9, 1.08)
 		if not Layout.in_floor(Vector2(x, z), 3.0):
 			continue
@@ -167,7 +167,7 @@ func _build(k: Vector3i) -> MultiMeshInstance3D:
 		# meadows come in patches: lush in some, thin and short in others,
 		# so there is no even carpet of identical tufts
 		var patch := _patch(x, z)
-		keep *= lerpf(0.35, 1.0, patch)
+		keep *= lerpf(0.6, 1.0, patch)
 		tall *= lerpf(0.6, 1.15, patch)
 		if roll > keep:
 			continue
@@ -203,24 +203,35 @@ static func _patch(x: float, z: float) -> float:
 	return clampf(a * 0.45 + b * 0.4 + c * 0.15, 0.0, 1.0)
 
 
-## Three cards of blades crossing at 60 degrees, leaning out a little at
-## the top; normals point up so the grass takes the light like the ground.
+## A patch of separate blades (no picture cards, so no clump outlines):
+## thin tapered blades, each a little bent, of mixed heights, spread over
+## a 0.6 m disc. UV.y runs 1 at the root to 0 at the tip; UV.x holds a
+## per-blade random for colour.
 static func _clump_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var w := 0.5
-	var h := 0.36
-	for q in 3:
-		var a := PI * q / 3.0 + 0.3
-		var d := Vector3(cos(a), 0.0, sin(a)) * w * 0.5
-		var out := Vector3(-sin(a), 0.0, cos(a)) * 0.06
-		var u0 := [0.0, 0.3, 0.58][q] as float
-		var u1 := u0 + 0.42
-		var v := [
-			[-d, Vector2(u0, 1.0)], [d, Vector2(u1, 1.0)], [d + Vector3(0, h, 0) + out, Vector2(u1, 0.0)],
-			[-d, Vector2(u0, 1.0)], [d + Vector3(0, h, 0) + out, Vector2(u1, 0.0)], [-d + Vector3(0, h, 0) + out, Vector2(u0, 0.0)],
-		]
-		for e: Array in v:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7741
+	for b in 26:
+		var r := sqrt(rng.randf()) * 0.3
+		var a := rng.randf() * TAU
+		var root := Vector3(cos(a) * r, 0.0, sin(a) * r)
+		var h := rng.randf_range(0.14, 0.34)
+		var w := rng.randf_range(0.012, 0.022)
+		var face := rng.randf() * TAU
+		var side := Vector3(cos(face), 0.0, sin(face))
+		var lean := Vector3(-sin(face), 0.0, cos(face)) * rng.randf_range(0.03, 0.12)
+		var k := rng.randf()
+		var mid := root + Vector3(0, h * 0.55, 0) + lean * 0.35
+		var tip := root + Vector3(0, h, 0) + lean
+		var pts := [root - side * w, root + side * w, mid + side * w * 0.6, mid - side * w * 0.6]
+		var uvs := [Vector2(k, 1.0), Vector2(k, 1.0), Vector2(k, 0.45), Vector2(k, 0.45)]
+		for tri in [[0, 1, 2], [0, 2, 3]]:
+			for i in tri:
+				st.set_normal(Vector3.UP)
+				st.set_uv(uvs[i])
+				st.add_vertex(pts[i])
+		for e in [[pts[3], uvs[3]], [pts[2], uvs[2]], [tip, Vector2(k, 0.0)]]:
 			st.set_normal(Vector3.UP)
 			st.set_uv(e[1])
 			st.add_vertex(e[0])

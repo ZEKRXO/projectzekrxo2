@@ -1421,7 +1421,7 @@ def _head_band(body, head, name, piece, frac, extra, height, tilt, segs=40):
 
 def cos_circlet(body, mk, head):
     out = []
-    ob, c, rx, fr, bk = _head_band(body, head, "circlet", "circlet", 0.66, 0.018, 0.009, 0.018)
+    ob, c, rx, fr, bk = _head_band(body, head, "circlet", "circlet", 0.8, 0.02, 0.009, 0.018)
     out.append(finish(ob, body, "circlet"))
     gem = stud(body, "circlet_gem", Vector((c.x, c.y - fr - 0.026, c.z - 0.018)), 0.009, Vector((0, -1, 0)))
     set_weights(gem, body, {"Head": 1.0})
@@ -1431,7 +1431,7 @@ def cos_circlet(body, mk, head):
 
 def cos_headband(body, mk, head):
     out = []
-    ob, c, rx, fr, bk = _head_band(body, head, "headband", "headband", 0.64, 0.018, 0.03, 0.022)
+    ob, c, rx, fr, bk = _head_band(body, head, "headband", "headband", 0.78, 0.02, 0.03, 0.022)
     out.append(finish(ob, body, "headband"))
     # the knot's two tails at the back
     base = Vector((c.x, c.y + bk + 0.03, c.z + 0.02))

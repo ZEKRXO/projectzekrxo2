@@ -78,9 +78,22 @@ class Body:
         self.arm.name = "Armature"
         meshes = [o for o in bpy.data.objects if o.type == "MESH"]
         self.body = max(meshes, key=lambda o: len(o.data.vertices))
+        # The base model's own eyes and brows go with its natural head.
+        self.extras = []
         for o in meshes:
-            if o != self.body:
+            if o == self.body:
+                continue
+            if o.name.startswith("Eyes") or o.name.startswith("Eyebrows"):
+                nm = "eyes" if o.name.startswith("Eyes") else "brows"
+                o.name = nm
+                o.data.name = nm
+                o.data.materials.clear()
+                for ca in list(o.data.color_attributes):
+                    o.data.color_attributes.remove(ca)
+                self.extras.append(o)
+            else:
                 bpy.data.objects.remove(o, do_unlink=True)
+        self.real_head = None
         self.body.name = "body"
         self.body.data.name = "body"
         self.body.data.materials.clear()
@@ -216,12 +229,12 @@ def prepare_body(body):
     wts = weights_of(bm, body.groups)
     slim(body, bm, wts)
     head_z = body.bones["Head"][0].z
-    kill = [v for v in bm.verts if wts[v.index].get("Head", 0.0) > 0.35 or v.co.z > head_z + 0.035]
-    bmesh.ops.delete(bm, geom=kill, context="VERTS")
-    bm.verts.ensure_lookup_table()
-    # Anime necks are slender: pull neck verts toward the neck's axis.
+    kill = {v.index for v in bm.verts if wts[v.index].get("Head", 0.0) > 0.35 or v.co.z > head_z + 0.035}
+    # Slender neck: pull neck verts toward the neck's axis (not the head's).
     nh, nt = body.bones["neck_01"]
     for v in bm.verts:
+        if v.index in kill:
+            continue
         w = wts[v.index].get("neck_01", 0.0) + wts[v.index].get("Head", 0.0)
         if w > 0.05 and v.co.z > nh.z - 0.06:
             t = body.t_along("neck_01", v.co)
@@ -230,6 +243,25 @@ def prepare_body(body):
             off.z = 0.0
             k = 1.0 - 0.16 * min(w * 1.5, 1.0)
             v.co = axis + off * k + Vector((0, 0, v.co.z - axis.z))
+    # The natural head (with its UVs, for the face texture) becomes its own
+    # mesh, sharing the neck seam with the body.
+    hb = bm.copy()
+    hb.verts.ensure_lookup_table()
+    head_set = {hb.verts[i] for i in kill}
+    bmesh.ops.delete(hb, geom=[f for f in hb.faces if not any(v in head_set for v in f.verts)], context="FACES")
+    loose = [v for v in hb.verts if not v.link_faces]
+    if loose:
+        bmesh.ops.delete(hb, geom=loose, context="VERTS")
+    hb.normal_update()
+    hme = bpy.data.meshes.new("head")
+    hb.to_mesh(hme)
+    hb.free()
+    for pl in hme.polygons:
+        pl.use_smooth = True
+    body.real_head = new_object("head", hme, body)
+    add_armature(body.real_head, body)
+    bm.verts.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[bm.verts[i] for i in kill], context="VERTS")
     bm.normal_update()
     bm.to_mesh(me)
     bm.free()
@@ -620,15 +652,42 @@ def finalize_rigid(ob, body, bone, uv_from_head_space=None):
 
 
 def build_head(body):
+    """The natural head (cut from the base model in prepare_body). The old
+    stylised head is built only to measure how to fit the hair to it."""
     hp = anime_head()
-    head = hp.finish(1)
-    return finalize_rigid(head, body, "Head", uv_from_head_space=True)
+    old = finalize_rigid(hp.finish(1), body, "Head", uv_from_head_space=True)
+    body.hair_fit = _fit(_box(old), _box(body.real_head))
+    bpy.data.objects.remove(old, do_unlink=True)
+    return body.real_head
+
+
+def _box(ob):
+    vs = [v.co for v in ob.data.vertices]
+    lo = Vector((min(v.x for v in vs), min(v.y for v in vs), min(v.z for v in vs)))
+    hi = Vector((max(v.x for v in vs), max(v.y for v in vs), max(v.z for v in vs)))
+    return lo, hi
+
+
+def _fit(old, new):
+    """Scale and offset that seat hair made for the old head on the new one:
+    matched in width and depth, crowns at the same height."""
+    (lo0, hi0), (lo1, hi1) = old, new
+    sx = (hi1.x - lo1.x) / max(hi0.x - lo0.x, 1e-4)
+    sy = (hi1.y - lo1.y) / max(hi0.y - lo0.y, 1e-4)
+    s = Vector((sx * 1.04, sy * 1.04, (sx + sy) * 0.5 * 1.04))
+    c0 = Vector(((lo0.x + hi0.x) * 0.5, (lo0.y + hi0.y) * 0.5, hi0.z))
+    c1 = Vector(((lo1.x + hi1.x) * 0.5, (lo1.y + hi1.y) * 0.5, hi1.z + 0.004))
+    return s, c0, c1
 
 
 def build_hair(body):
-    for s in range(6):
-        h = cp.build_hair(s)
-        finalize_rigid(h, body, "Head", uv_from_head_space=True)
+    s, c0, c1 = body.hair_fit
+    for k in range(6):
+        h = finalize_rigid(cp.build_hair(k), body, "Head", uv_from_head_space=True)
+        for v in h.data.vertices:
+            d = v.co - c0
+            v.co = c1 + Vector((d.x * s.x, d.y * s.y, d.z * s.z))
+        h.data.update()
 
 
 # ------------------------------------------------------------------ main

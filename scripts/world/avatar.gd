@@ -84,6 +84,7 @@ var parts := {}                    # mesh name -> MeshInstance3D
 var _mats: Array[ShaderMaterial] = []   # gear materials (blades, bows, staves)
 var _fx_parts: Array[GeometryInstance3D] = []   # visible body parts, for the instance effects
 var _face: ShaderMaterial
+const FEMALE_TONE := Vector3(0.665, 0.497, 0.346)    # skin_f.png face average
 var _back_push := 0.0                # how far a cloak or coat pushes the stowed weapon out
 
 ## Materials every avatar shares, by what they show.
@@ -271,6 +272,8 @@ static func _shared_mat(key: String, shader: String) -> ShaderMaterial:
 		m.shader = load(shader)
 		if key == "hair":
 			m.set_shader_parameter("tex_strand", load(CHAR_TEX.tex_strand))
+		elif key == "eyes":
+			m.set_shader_parameter("eye_tex", load("res://assets/textures/char/eye.png"))
 		_shared[key] = m
 	return _shared[key]
 
@@ -297,13 +300,24 @@ func _build_materials() -> void:
 	_face.set_shader_parameter("lash", lash)
 	_face.set_shader_parameter("brow", hair.darkened(0.25).lerp(lash, 0.3))
 	_face.set_shader_parameter("lips", skin.darkened(0.35).lerp(Color(0.75, 0.3, 0.32), 0.4))
-	_face.set_shader_parameter("eye_size", lerpf(0.86, 1.18, float(look.get("eye_size", 0.5))))
-	_face.set_shader_parameter("eye_shape", int(look.get("eye_shape", 0)))
+	_face.set_shader_parameter("skin_tex", load("res://assets/textures/char/skin_%s.png" % body_type))
+	_face.set_shader_parameter("tex_tone", Vector3(0.643, 0.454, 0.318) if body_type == "m" else FEMALE_TONE)
 	_show("head", _face)
+	var eyes := _show("eyes", _shared_mat("eyes", "res://shaders/avatar_eye.gdshader"))
+	if eyes:
+		eyes.set_instance_shader_parameter("iris", _c("eye_l"))
+	var brows := _show("brows", _shared_mat("hair", "res://shaders/avatar_hair.gdshader"))
+	if brows:
+		var bc := hair.darkened(0.45).lerp(Color(0.16, 0.11, 0.08), 0.45)
+		brows.set_instance_shader_parameter("albedo", bc)
+		brows.set_instance_shader_parameter("albedo2", bc)
+		brows.set_instance_shader_parameter("gradient", 0.0)
 	# Hair
 	var hm := _show("hair_%d" % clampi(int(look.get("hair_style", 0)), 0, 5),
 		_shared_mat("hair", "res://shaders/avatar_hair.gdshader"))
 	if hm:
+		# strands' shadows alias into a net on the forehead
+		hm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		hm.set_instance_shader_parameter("albedo", hair)
 		hm.set_instance_shader_parameter("albedo2", _c("hair_color2", hair))
 		hm.set_instance_shader_parameter("gradient", 1.0 if bool(look.get("hair_gradient", false)) else 0.0)

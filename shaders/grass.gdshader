@@ -1,12 +1,12 @@
-// Grass clumps (GrassField): cards of painted blades, tinted with the same
-// broad noise as the ground so meadows stay one colour, darker at the root,
-// light shining through the blades from behind, swaying in a wind that
-// rolls across the floor in gusts. Clumps shrink away near the edge of the
-// streamed area so there is no line where the grass ends.
+// Grass (GrassField): patches of separate tapered blades, coloured from the
+// ground's green at the root to lighter tips, tinted with the same broad
+// noise as the ground so meadows stay one colour, light shining through
+// from behind, swaying in a wind that rolls across the floor in gusts.
+// Patches shrink away near the edge of the streamed area.
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-uniform sampler2D blades : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D blades : source_color, filter_linear_mipmap_anisotropic, repeat_disable;    // unused since the blade mesh
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 uniform float fade_start = 40.0;
 uniform float fade_end = 58.0;
@@ -44,15 +44,14 @@ void vertex() {
 }
 
 void fragment() {
-	vec4 t = texture(blades, UV);
-	ALBEDO = t.rgb * tint * mix(0.86, 1.06, tip);
-	ALPHA = t.a;
-	ALPHA_SCISSOR_THRESHOLD = 0.45;
-	// Blades are matte: with upward normals any shine turns a meadow seen
-	// at a glancing angle silver-white.
-	ROUGHNESS = 0.96;
-	SPECULAR = 0.06;
-	BACKLIGHT = vec3(0.3, 0.42, 0.12) * tip;
-	AO = mix(0.8, 1.0, tip);
-	AO_LIGHT_AFFECT = 0.35;
+	// Blades shade from the ground's green at the root to a lighter,
+	// yellower tip; each blade a little different (UV.x).
+	vec3 root_c = vec3(0.105, 0.15, 0.045);
+	vec3 tip_c = mix(vec3(0.22, 0.32, 0.08), vec3(0.32, 0.36, 0.11), UV.x * UV.x);
+	ALBEDO = mix(root_c, tip_c, smoothstep(0.0, 1.0, tip)) * tint * (0.88 + 0.24 * UV.x);
+	ROUGHNESS = 0.9;
+	SPECULAR = 0.1;
+	BACKLIGHT = vec3(0.18, 0.26, 0.06) * tip;
+	AO = mix(0.75, 1.0, tip);
+	AO_LIGHT_AFFECT = 0.3;
 }
