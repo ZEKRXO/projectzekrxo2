@@ -8,6 +8,8 @@ var _t0 := 0
 var _phase := 0
 var _mob_name := ""
 var _hp0 := 0.0
+var _mob_count := -1
+var _count_since := 0
 
 
 func _process(_delta: float) -> bool:
@@ -25,6 +27,14 @@ func _process(_delta: float) -> bool:
 		# The client builds the floor too, so give it a while on a busy machine.
 		var ready: bool = w != null and w.has_method("players") and w.players().filter(func(p): return p.is_local()).size() == 1 \
 			and w.mobs().size() >= 9
+		# Wait until the Shard has finished sending its monsters (the count holds
+		# still for a moment), so the hit doesn't race a busy server.
+		if ready:
+			var n: int = w.mobs().size()
+			if n != _mob_count:
+				_mob_count = n
+				_count_since = elapsed
+			ready = elapsed - _count_since > 1500
 		if not ready and elapsed < 25000:
 			return false
 		if w == null or not w.has_method("players"):
@@ -42,7 +52,8 @@ func _process(_delta: float) -> bool:
 		_mob_name = boar.name
 		_hp0 = boar.hp
 		# Teleport next to a boar, face it and send a heavy hit to the server.
-		me.global_position = boar.global_position + Vector3(0, 0, 1.6)
+		# net_pos is where the server has it (the copy may still be gliding there).
+		me.global_position = boar.net_pos + Vector3(0, 0, 1.6)
 		me.net_pos = me.global_position
 		me.facing = 0.0
 		_phase = 1

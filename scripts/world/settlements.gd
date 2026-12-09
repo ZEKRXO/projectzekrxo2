@@ -68,10 +68,10 @@ static func house(type: String, c: Vector2, rot: float, roof: String, wall: Stri
 		return
 	# The kit house up close, a plain block with a gabled roof far off.
 	var at := Transform3D(Basis(Vector3.UP, rot), Vector3(c.x, base, c.y))
-	WorldBuilder.add(Houses.get_mesh(type, roof, wall), at, Houses.NEAR_RANGE)
-	WorldBuilder.add(Houses.far_mesh(type, roof, wall), at, 2400.0, false, Color(0, 0, 0, 0), Houses.NEAR_RANGE - 20.0)
+	WorldBuilder.add_merged(Houses.get_mesh(type, roof, wall), at, Houses.NEAR_RANGE)
+	WorldBuilder.add_merged(Houses.far_mesh(type, roof, wall), at, 2400.0, false, Houses.NEAR_RANGE - 20.0)
 	var ph := base - lo + 0.7
-	WorldBuilder.add(_plinth(), WorldBuilder.xf(Vector3(c.x, base - ph * 0.5, c.y), rot, Vector3(fp.x + 0.4, ph, fp.y + 0.4)), 2400.0)
+	WorldBuilder.add(_plinth(), WorldBuilder.xf(Vector3(c.x, base - ph * 0.5, c.y), rot, Vector3(fp.x + 0.4, ph, fp.y + 0.4)), 1200.0)
 	# A little life round the door: bushes at the corners, flowers, crates.
 	for sx: float in [-1.0, 1.0]:
 		if WorldBuilder.vrng.randf() < 0.75:

@@ -349,8 +349,10 @@ func _bag_and_hollow(p) -> void:
 			# A draught heals over a few seconds.
 			p.hp = p.max_hp * 0.3
 			_hp_low = p.hp
+			# (The boar may have dropped a draught of its own, so count from here.)
+			var pots: int = p.count_of("potion")
 			p.srv_use("potion")
-			_check(p.count_of("potion") == 2, "drinking uses up a draught")
+			_check(p.count_of("potion") == pots - 1, "drinking uses up a draught")
 			# The shop: buy, equip, sell.
 			var sp: Vector2 = load("res://scripts/world/layout.gd").shop_pos()
 			p.global_position = Vector3(sp.x - 1.5, 2.3, sp.y)

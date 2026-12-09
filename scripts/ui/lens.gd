@@ -13,6 +13,7 @@ var _settings_box: VBoxContainer
 var _leave_btn: Button
 var _sens: HSlider
 var _invert: CheckBox
+var _gfx_scroll: ScrollContainer
 var _stat_buttons: Array[Button] = []
 
 
@@ -39,6 +40,8 @@ func _ready() -> void:
 		Profile.save_profile())
 	_settings_box.add_child(_sens)
 	_invert = CheckBox.new()
+	_invert.flat = true
+	_invert.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_invert.text = "Invert camera Y"
 	_invert.add_theme_color_override("font_color", GameData.UI_TEXT_DARK)
 	_invert.button_pressed = Profile.settings.invert_y
@@ -46,6 +49,19 @@ func _ready() -> void:
 		Profile.settings.invert_y = on
 		Profile.save_profile())
 	_settings_box.add_child(_invert)
+	var gl := Label.new()
+	gl.text = "Graphics"
+	gl.add_theme_font_size_override("font_size", 20)
+	gl.add_theme_color_override("font_color", GameData.UI_TEXT_DARK)
+	_settings_box.add_child(gl)
+	_gfx_scroll = ScrollContainer.new()
+	_gfx_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_gfx_scroll.custom_minimum_size = Vector2(400, 300)
+	var gp := GfxPanel.new()
+	gp.text_color = GameData.UI_TEXT_DARK
+	gp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_gfx_scroll.add_child(gp)
+	_settings_box.add_child(_gfx_scroll)
 	for k in GameData.STAT_ORDER:
 		var b := Button.new()
 		b.text = "+"
@@ -76,6 +92,8 @@ func _process(delta: float) -> void:
 	var pr := _panel_rect()
 	_settings_box.visible = ITEMS[selected] == "Settings"
 	_settings_box.position = pr.position + Vector2(28, 90)
+	_gfx_scroll.custom_minimum_size = Vector2(pr.size.x - 56, maxf(pr.size.y - 250, 120))
+	_settings_box.size.x = pr.size.x - 56
 	_leave_btn.visible = ITEMS[selected] == "Leave"
 	_leave_btn.position = pr.position + Vector2(28, 150)
 	var pl: Player = hud.player() if hud else null
@@ -95,6 +113,10 @@ func _column_center(i: int) -> Vector2:
 func _panel_rect() -> Rect2:
 	var ease_t := 1.0 - pow(1.0 - _open_t, 3.0)
 	var x := size.x * 0.33 + 60 - 30 * (1.0 - ease_t)
+	if ITEMS[selected] == "Settings":
+		# Room for the graphics options (the list scrolls on short screens).
+		var h := minf(720.0, size.y - 60.0)
+		return Rect2(x, size.y * 0.5 - h * 0.5, 460, h)
 	return Rect2(x, size.y * 0.5 - 230, 420, 460)
 
 

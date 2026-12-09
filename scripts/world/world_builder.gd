@@ -25,6 +25,7 @@ static var map_houses: Array = []
 static var map_bridges: Array = []
 
 static var _batches := {}        # Mesh -> {chunk: [[Transform3D, Color], ...]}
+static var _merged := {}         # [chunk, material, range end, range begin, shadow] -> [[Mesh, surface, Transform3D], ...]
 static var _opts := {}           # Mesh -> [visibility range, casts shadow]
 static var _bodies := {}         # chunk -> StaticBody3D
 static var _occ := {}            # cell -> [Vector3(x, z, radius)]: kept clear of trees
@@ -41,6 +42,7 @@ static func build(root: Node3D) -> void:
 	rng.seed = 20261209
 	vrng.seed = 77
 	_batches.clear()
+	_merged.clear()
 	_opts.clear()
 	_bodies.clear()
 	_occ.clear()
@@ -161,10 +163,54 @@ static func add(mesh: Mesh, t: Transform3D, range_end := 0.0, shadow := true, cu
 	per[key].append([t, custom])
 
 
+## Like add(), but the mesh is baked into one combined mesh per 64 m chunk
+## and material instead of being instanced: one draw for every house (or far
+## crown) of a kind in a chunk, where instancing costs a draw per mesh kind,
+## per surface, per chunk. For many different meshes that share materials
+## (houses, far tree crowns, plinths). No per-instance data.
+static func add_merged(mesh: Mesh, t: Transform3D, range_end := 0.0, shadow := true, range_begin := 0.0) -> void:
+	if not visual or mesh == null:
+		return
+	var key := Vector2i(floori(t.origin.x / CHUNK), floori(t.origin.z / CHUNK))
+	for si in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(si)
+		var gk := [key, mat, range_end, range_begin, shadow]
+		if not _merged.has(gk):
+			_merged[gk] = []
+		_merged[gk].append([mesh, si, t])
+
+
+static func _flush_merged(root: Node3D) -> void:
+	for gk in _merged:
+		var st := SurfaceTool.new()
+		for e in _merged[gk]:
+			st.append_from(e[0], e[1], e[2])
+		var mesh := st.commit()
+		if mesh.get_surface_count() == 0:
+			continue
+		mesh.surface_set_material(0, gk[1])
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		var r: float = gk[2]
+		if r > 0.0:
+			mi.visibility_range_end = r
+			mi.visibility_range_end_margin = r * 0.1
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		var rb: float = gk[3]
+		if rb > 0.0:
+			mi.visibility_range_begin = rb
+			mi.visibility_range_begin_margin = 36.0
+		if not gk[4]:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
+	_merged.clear()
+
+
 static func _flush() -> void:
 	var root := Node3D.new()
 	root.name = "Batched"
 	level.add_child(root)
+	_flush_merged(root)
 	for mesh in _batches:
 		var opts: Array = _opts[mesh]
 		var per: Dictionary = _batches[mesh]

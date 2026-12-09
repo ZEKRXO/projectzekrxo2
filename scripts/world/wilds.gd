@@ -70,7 +70,7 @@ static func tree(name: String, p: Vector2, s: float, rot: float) -> void:
 	# wooded right across the floor instead of ending at the draw distance.
 	var far := far_tree(name)
 	if far:
-		WorldBuilder.add(far, xf, 1800.0, false, custom, NEAR_RANGE - 15.0)
+		WorldBuilder.add_merged(far, xf, 1800.0, false, NEAR_RANGE - 15.0)
 	# Broadleaf trees shed leaves near the camera (see Ambience).
 	var kind := ""
 	match fam:
@@ -184,6 +184,7 @@ static func far_tree(name: String) -> ArrayMesh:
 	if _far_mat == null:
 		_far_mat = ShaderMaterial.new()
 		_far_mat.shader = load("res://shaders/far_tree.gdshader")
+		_far_mat.set_shader_parameter("noise_tex", WorldBuilder.noise_tex())
 	mesh.surface_set_material(0, _far_mat)
 	_far[name] = mesh
 	return mesh

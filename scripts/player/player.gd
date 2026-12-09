@@ -324,10 +324,14 @@ func _physics_process(delta: float) -> void:
 	if is_local():
 		_owner_physics(delta)
 	else:
-		# Remote copy: glide toward the replicated state.
-		global_position = global_position.lerp(net_pos, clampf(delta * 14.0, 0.0, 1.0))
-		if global_position.distance_to(net_pos) > 6.0:
+		# Remote copy: glide toward the replicated state (a dedicated Shard
+		# has nobody watching, so it simply follows).
+		if Net.dedicated:
 			global_position = net_pos
+		else:
+			global_position = global_position.lerp(net_pos, clampf(delta * 14.0, 0.0, 1.0))
+			if global_position.distance_to(net_pos) > 6.0:
+				global_position = net_pos
 	if multiplayer.is_server():
 		_server_tick(delta)
 
@@ -881,9 +885,9 @@ func _send_hit(key: String, idx: int) -> void:
 	if is_ranged() or action_def.has("rain") or action_def.has("meteor"):
 		aim = _aim_point(action_def.has("rain") or action_def.has("meteor"))
 	if multiplayer.is_server():
-		srv_hit(key, idx, facing, aim, _power)
+		srv_hit(key, idx, facing, aim, _power, global_position)
 	else:
-		srv_hit.rpc_id(1, key, idx, facing, aim, _power)
+		srv_hit.rpc_id(1, key, idx, facing, aim, _power, global_position)
 
 
 ## Where a shot or spell goes: the locked target, else what sits under the
@@ -1104,7 +1108,7 @@ func _move_sound(def: Dictionary) -> void:
 
 ## Server: this player's move reached hit idx. Validate and resolve.
 @rpc("any_peer", "call_remote", "reliable")
-func srv_hit(key: String, idx: int, face: float, aim: Vector3, power: float) -> void:
+func srv_hit(key: String, idx: int, face: float, aim: Vector3, power: float, pos: Vector3) -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -1124,6 +1128,11 @@ func srv_hit(key: String, idx: int, face: float, aim: Vector3, power: float) -> 
 	if _last_hit_msec.has(k) and stamp - int(_last_hit_msec[k]) < 120:
 		return
 	_last_hit_msec[k] = stamp
+	# Strike from where the owner stood when it swung. Its movement updates
+	# travel on another channel and can arrive after this request.
+	if not is_local():
+		net_pos = pos
+		global_position = pos
 	facing = face
 	var atk := def
 	if key == "ch":
@@ -1427,6 +1436,14 @@ func cl_inv(new_inv: Array, new_aur: int, wuid: int) -> void:
 	bag_changed.emit()
 
 
+## Server: put this copy where its owner last said it stands. The owner's
+## position and a request (a swing, a drop) can land in the same network
+## poll, before the copy has glided there, so actions catch up first.
+func _catch_up() -> void:
+	if multiplayer.is_server() and not is_local():
+		global_position = net_pos
+
+
 func _from_owner() -> bool:
 	var sender := multiplayer.get_remote_sender_id()
 	return multiplayer.is_server() and (sender == 0 or sender == peer_id)
@@ -1507,6 +1524,7 @@ func srv_drop(a: int) -> void:
 		return
 	inv[a] = {}
 	push_inv()
+	_catch_up()
 	var world := get_tree().current_scene
 	if world and world.has_method("spawn_loot"):
 		# Anyone can take it, but not you again until you have walked away.
@@ -1516,6 +1534,7 @@ func srv_drop(a: int) -> void:
 
 
 func near_shop() -> bool:
+	_catch_up()
 	return Vector2(global_position.x, global_position.z).distance_to(Layout.shop_pos()) < GameData.SHOP_RANGE + 1.5
 
 
@@ -1554,6 +1573,7 @@ func srv_sell(a: int) -> void:
 func srv_interact(what: String) -> void:
 	if not _from_owner() or dead:
 		return
+	_catch_up()
 	var world := get_tree().current_scene
 	if world and world.has_method("on_interact"):
 		world.on_interact(self, what)

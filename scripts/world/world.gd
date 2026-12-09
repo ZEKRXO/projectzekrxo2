@@ -30,6 +30,7 @@ var _env_saved := {}
 func _ready() -> void:
 	name = "World"
 	WorldBuilder.build(self)
+	Gfx.apply_world.call_deferred()
 	entities = Node3D.new()
 	entities.name = "Entities"
 	add_child(entities)
@@ -1284,7 +1285,7 @@ func _set_underground(on: bool) -> void:
 		env.fog_aerial_perspective = 0.0
 		env.fog_sun_scatter = 0.0
 		env.fog_height_density = 0.0
-		env.volumetric_fog_enabled = true
+		env.volumetric_fog_enabled = int(Gfx.s.shadows) >= 2
 		env.volumetric_fog_density = 0.02
 		env.volumetric_fog_albedo = Color(0.8, 0.8, 0.85)
 		env.volumetric_fog_emission = Color(0, 0, 0)

@@ -17,6 +17,7 @@ GameData="*res://scripts/autoload/game_data.gd"
 Profile="*res://scripts/autoload/profile.gd"
 Net="*res://scripts/autoload/net.gd"
 Sfx="*res://scripts/autoload/sfx.gd"
+Gfx="*res://scripts/autoload/gfx.gd"
 
 [display]
 
@@ -32,6 +33,8 @@ theme/custom_font="res://assets/fonts/Rajdhani-SemiBold.ttf"
 [physics]
 
 common/physics_ticks_per_second=60
+common/max_physics_steps_per_frame=4
+3d/physics_engine="Jolt Physics"
 
 [rendering]
 

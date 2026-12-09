@@ -10,6 +10,12 @@ extends Entity
 ## over its head, and area attacks draw where they will land.
 
 const TURN_CHASE := 8.0
+## Server: a monster with nobody within this distance rests (no AI, no
+## physics) until someone comes near. Its spot and state stay as they were.
+const WAKE_DIST := 150.0
+## Client: monsters farther than this from the camera (times the view
+## distance setting) are hidden and stop animating.
+const VIS_FAR := 120.0
 
 static var _tl_cache := {}
 
@@ -48,7 +54,12 @@ var _leap_from := Vector3.ZERO
 var _spot := Vector3.ZERO
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
 
+var _dormant := false
+var _wake_check := 2.0           # the first seconds always run, so everyone settles onto the ground
+
 # Client visuals
+var _far := false
+var _far_check := 0.0
 var _was_dead := false
 var _vis_key := ""
 var _vis_t := 0.0
@@ -127,8 +138,22 @@ func accent() -> Color:
 	return def.get("accent", Color(1.0, 0.4, 0.25))
 
 
+func _ready() -> void:
+	# A copy made for a player who joins later starts where the monster is
+	# now (the spawn state is already applied), not where it first appeared.
+	if not multiplayer.is_server():
+		global_position = net_pos
+
+
 func _physics_process(delta: float) -> void:
 	if multiplayer.is_server():
+		_wake_check -= delta
+		if _wake_check <= 0.0:
+			_wake_check = randf_range(0.4, 0.6)
+			_dormant = state == "idle" and target == null and not dead and is_on_floor() \
+				and not _anyone_within(WAKE_DIST)
+		if _dormant:
+			return
 		_server_ai(delta)
 		net_pos = global_position
 	else:
@@ -137,7 +162,44 @@ func _physics_process(delta: float) -> void:
 			global_position = net_pos
 
 
+## Is any living player within `dist` of this monster?
+func _anyone_within(dist: float) -> bool:
+	var world := get_tree().current_scene
+	if world == null or not world.has_method("players"):
+		return false
+	var d2 := dist * dist
+	for p: Player in world.players():
+		if not p.dead and p.global_position.distance_squared_to(global_position) < d2:
+			return true
+	return false
+
+
+## Hide far monsters and stop their animation (checked a few times a second).
+func _update_far(delta: float) -> void:
+	_far_check -= delta
+	if _far_check > 0.0:
+		return
+	_far_check = randf_range(0.25, 0.35)
+	var cam := get_viewport().get_camera_3d()
+	var reach := VIS_FAR * Gfx.view_scale() * (2.5 if is_boss else 1.0)
+	var far := cam != null and cam.global_position.distance_squared_to(global_position) > reach * reach
+	if far == _far:
+		return
+	_far = far
+	model.visible = not far
+	model.set_process(not far)
+	if model.tree:
+		model.tree.active = not far
+	if overhead:
+		overhead.visible = not far and not dead
+
+
 func _process(delta: float) -> void:
+	if model and not Net.dedicated:
+		_update_far(delta)
+		if _far:
+			_was_dead = dead
+			return
 	if model:
 		model.rotation.y = lerp_angle(model.rotation.y, facing, clampf(delta * 12.0, 0.0, 1.0))
 		model.move_speed = move_speed

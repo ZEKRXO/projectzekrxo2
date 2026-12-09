@@ -10,6 +10,9 @@ uniform sampler2D blades : source_color, filter_linear_mipmap_anisotropic, repea
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 uniform float fade_start = 40.0;
 uniform float fade_end = 58.0;
+// The far layer fades in where the near layer fades out (0, 0: no fade-in).
+uniform float fade_in_start = 0.0;
+uniform float fade_in_end = 0.0;
 uniform float wind_strength = 0.14;
 uniform vec3 base_tint = vec3(0.84, 0.9, 0.84);
 
@@ -27,6 +30,9 @@ void vertex() {
 	tint *= (0.9 + 0.2 * m2) * COLOR.rgb * base_tint;
 	float d = distance(origin, CAMERA_POSITION_WORLD);
 	float f = 1.0 - smoothstep(fade_start, fade_end, d);
+	if (fade_in_end > 0.0) {
+		f *= smoothstep(fade_in_start, fade_in_end, d);
+	}
 	VERTEX.y *= f;
 	// Wind: slow swells plus quicker flutter, gusts rolling across.
 	float gust = textureLod(noise_tex, origin.xz * 0.02 + vec2(TIME * 0.05, TIME * 0.03), 0.0).r;

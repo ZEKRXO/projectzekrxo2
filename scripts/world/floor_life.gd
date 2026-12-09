@@ -214,9 +214,10 @@ func _process(delta: float) -> void:
 	var cam := get_viewport().get_camera_3d()
 	var cp := cam.global_position if cam else Vector3.ZERO
 	var people: Array = world.players() if world and world.has_method("players") else []
+	var view := VIEW * Gfx.view_scale()
 	for f in _folk:
 		var n: Node3D = f.node
-		var near := n.global_position.distance_to(cp) < VIEW
+		var near := n.global_position.distance_to(cp) < view
 		if n.visible != near:
 			n.visible = near
 			n.set_process(near)

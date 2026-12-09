@@ -11,6 +11,7 @@ var _ip_edit: LineEdit
 var _port_edit: LineEdit
 var _status: Label
 var _char_label: Label
+var _gfx_box: PanelContainer
 var _time := 0.0
 var _motes: Array = []
 
@@ -60,6 +61,7 @@ func _ready() -> void:
 
 	_button(col, "Join Shard", _on_join)
 	_button(col, "Host a Shard", _on_host)
+	_button(col, "Graphics", _toggle_graphics)
 	_button(col, "Quit", func(): get_tree().quit())
 
 	_status = Label.new()
@@ -71,6 +73,30 @@ func _ready() -> void:
 	Net.last_error = ""
 	Net.status_changed.connect(func(t: String): _status.text = t)
 	_refresh_character()
+
+
+## The graphics options in a frosted panel beside the menu.
+func _toggle_graphics() -> void:
+	if _gfx_box == null:
+		_gfx_box = PanelContainer.new()
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.96, 0.97, 0.99, 0.88)
+		sb.set_corner_radius_all(14)
+		sb.border_color = Color(0.62, 0.66, 0.72)
+		sb.set_border_width_all(1)
+		sb.content_margin_left = 22
+		sb.content_margin_right = 22
+		sb.content_margin_top = 18
+		sb.content_margin_bottom = 18
+		_gfx_box.add_theme_stylebox_override("panel", sb)
+		_gfx_box.position = Vector2(540, 240)
+		var gp := GfxPanel.new()
+		gp.text_color = GameData.UI_TEXT_DARK
+		gp.custom_minimum_size = Vector2(420, 0)
+		_gfx_box.add_child(gp)
+		add_child(_gfx_box)
+		return
+	_gfx_box.visible = not _gfx_box.visible
 
 
 func _button(parent: Control, text: String, cb: Callable) -> void:

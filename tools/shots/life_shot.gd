@@ -8,7 +8,9 @@ extends SceneTree
 ## "hollow" reads x,z inside the boss dungeon, "loot" drops a few things
 ## around the player, "kit" fills the bag with a mix of finds, "calm" stills
 ## every monster (no fight in the shot), "clean" hides the help panel and
-## any banner.
+## any banner, "gfx" opens the Lens on its Settings page, "fps" shows the
+## F3 frame counter. PRESET=<Low|Medium|High|Ultra> picks the graphics preset
+## (default High: the software renderer would otherwise start on Low).
 
 var _f := 0
 var _started := false
@@ -40,6 +42,8 @@ func _process(_d: float) -> bool:
 		profile.trait_id = "jack"
 		profile.create_character("Aria", root.get_node("GameData").LOOK_PRESETS[1], "sword")
 		root.get_node("Net").host(24694)
+		var gfx := root.get_node("Gfx")
+		gfx.use_preset(OS.get_environment("PRESET") if OS.has_environment("PRESET") else "High")
 		return false
 	_w = current_scene
 	if _w == null or not _w.has_method("players") or _w.players().is_empty():
@@ -94,6 +98,16 @@ func _process(_d: float) -> bool:
 			_w.spawn_loot(_p.global_position + f * 4.0 - side * 2.0, [{"id": "boar_tusk", "n": 2}], 6, 0)
 			_w.spawn_loot(_p.global_position + f * 5.5 + side * 1.5, [{"id": "sword", "n": 1, "r": 3}], 0, 0)
 			_w.spawn_loot(_p.global_position + f * 8.0, [{"id": "bow", "n": 1, "r": 4}], 40, 0)
+		var lens = _w.hud.lens
+		if "gfx" in opts:
+			lens.selected = lens.ITEMS.find("Settings")
+			if not lens.visible:
+				lens.toggle()
+		elif lens.visible:
+			lens.toggle()
+		var gfx := root.get_node("Gfx")
+		gfx.s.show_fps = "fps" in opts
+		gfx.apply(false)
 		var bag = _w.hud.bag
 		if "bag" in opts or "shop" in opts:
 			bag.open("shop" in opts)
