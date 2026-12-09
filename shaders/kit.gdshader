@@ -7,6 +7,7 @@
 // tile), so plain boxes and cylinders get evenly sized bricks.
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
+#include "res://shaders/near_fade.gdshaderinc"
 
 uniform sampler2D tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 albedo : source_color = vec4(1.0);
@@ -28,6 +29,7 @@ void vertex() {
 }
 
 void fragment() {
+	NEAR_FADE
 	vec3 t = vec3(1.0);
 	if (world_uv > 0.0) {
 		vec3 w = pow(abs(wnrm), vec3(4.0));

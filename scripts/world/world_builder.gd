@@ -296,6 +296,10 @@ static func is_free(p: Vector2, r: float) -> bool:
 
 # ------------------------------------------------------------ sky and ground
 
+## The sky's material (clouds drift through its `drift` uniform).
+static var sky_material: ShaderMaterial
+
+
 static func _environment() -> void:
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
@@ -307,6 +311,8 @@ static func _environment() -> void:
 	sm.set_shader_parameter("detail_noise", _noise_image_tex(57, 0.02, 3, 256))
 	sky.sky_material = sm
 	sky.radiance_size = Sky.RADIANCE_SIZE_256
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+	sky_material = sm
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_energy = 1.0
@@ -350,9 +356,9 @@ static func _environment() -> void:
 	sun.name = "Sun"
 	# Mid-morning sun from the south-west: long enough shadows to model the
 	# hills and mountains, high enough to light the valleys.
-	sun.rotation_degrees = Vector3(-38, -58, 0)
-	sun.light_color = Color(1.0, 0.95, 0.87)
-	sun.light_energy = 2.0
+	sun.rotation_degrees = Vector3(-34, -58, 0)
+	sun.light_color = Color(1.0, 0.93, 0.83)
+	sun.light_energy = 2.15
 	sun.light_angular_distance = 0.6
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.0

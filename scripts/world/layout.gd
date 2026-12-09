@@ -206,6 +206,16 @@ static func region_name(p: Vector2) -> String:
 	return "Vaelmoor Fields"
 
 
+## What kind of place region_name(p) names ("town", "village", "forest", ...).
+static func region_kind(p: Vector2) -> String:
+	for pl in PLACES:
+		if p.distance_to(pl[1]) < float(pl[2]):
+			return pl[3]
+	if mountain_mask(p) > 0.35:
+		return "mountains"
+	return "fields"
+
+
 static func v3(p: Vector2, y := 0.0) -> Vector3:
 	return Vector3(p.x, y, p.y)
 

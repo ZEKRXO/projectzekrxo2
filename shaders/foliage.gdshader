@@ -5,6 +5,7 @@
 // Per-instance custom data (MultiMesh): r = brightness, g = warm shift.
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+#include "res://shaders/near_fade.gdshaderinc"
 
 uniform sampler2D tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform vec4 tint_dark : source_color = vec4(0.16, 0.34, 0.24, 1.0);
@@ -45,6 +46,7 @@ void vertex() {
 }
 
 void fragment() {
+	NEAR_FADE
 	vec4 t = texture(tex, UV);
 	vec3 base = mix(tint_dark.rgb, tint_light.rgb, g);
 	vec3 painted = base * mix(0.8, 1.08, t.r);

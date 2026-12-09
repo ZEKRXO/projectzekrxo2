@@ -144,7 +144,18 @@ void fragment() {
 	add_child(_motes)
 
 
+var _drift := Vector2.ZERO
+var _drift_t := 0.0
+
+
 func _process(delta: float) -> void:
+	# Clouds drift with the wind (a small step now and then: each change
+	# re-lights the sky a little at a time).
+	_drift_t += delta
+	if _drift_t > 0.5 and WorldBuilder.sky_material:
+		_drift += Vector2(0.0011, 0.0005) * _drift_t
+		_drift_t = 0.0
+		WorldBuilder.sky_material.set_shader_parameter("drift", _drift)
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return

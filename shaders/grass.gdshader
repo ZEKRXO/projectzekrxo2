@@ -45,7 +45,7 @@ void vertex() {
 
 void fragment() {
 	vec4 t = texture(blades, UV);
-	ALBEDO = t.rgb * tint * mix(0.62, 1.08, tip);
+	ALBEDO = t.rgb * tint * mix(0.86, 1.06, tip);
 	ALPHA = t.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.45;
 	// Blades are matte: with upward normals any shine turns a meadow seen
@@ -53,6 +53,6 @@ void fragment() {
 	ROUGHNESS = 0.96;
 	SPECULAR = 0.06;
 	BACKLIGHT = vec3(0.3, 0.42, 0.12) * tip;
-	AO = mix(0.5, 1.0, tip);
+	AO = mix(0.8, 1.0, tip);
 	AO_LIGHT_AFFECT = 0.35;
 }

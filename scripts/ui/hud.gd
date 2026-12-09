@@ -22,6 +22,17 @@ var _prompt := {}                # the interactable E would use now
 var _hp_ghost := 1.0
 var _hurt_flash := 0.0
 var _banner_text := ""
+# The place card: a big title when you walk into a named place.
+const PLACE_KINDS := {"town": "Town  ·  Safe zone", "village": "Village", "castle": "Keep", "ruins": "Ruins",
+	"tower": "The way up", "landmark": "Landmark", "water": "Lake", "forest": "Forest", "highland": "Highland",
+	"mountains": "Mountains", "fields": "Open country", "dungeon": "Dungeon"}
+var _place := ""
+var _place_pending := ""
+var _place_hold := 0.0
+var _place_title := ""
+var _place_sub := ""
+var _place_t := 0.0
+var _place_seen := {}             # name -> time it was last shown
 var _banner_style := 0
 var _banner_t := 0.0
 var _last_safe := true
@@ -68,7 +79,6 @@ func _process(delta: float) -> void:
 		if not _had_player:
 			_had_player = true
 			_last_safe = true
-			banner("Hearthstead  ·  Floor 1", 0)
 			if not p.feedback.is_connected(_on_feedback):
 				p.feedback.connect(_on_feedback)
 		var ratio := p.hp / maxf(p.max_hp, 1.0)
@@ -76,7 +86,8 @@ func _process(delta: float) -> void:
 		var safe := Vector2(p.global_position.x, p.global_position.z).length() < GameData.SAFE_ZONE_RADIUS
 		if safe != _last_safe:
 			_last_safe = safe
-			banner("Entered Hearthstead  ·  Safe zone" if safe else "Leaving safe zone  ·  PvP active", 0 if safe else 3)
+			banner("Safe zone" if safe else "Leaving safe zone  ·  PvP active", 0 if safe else 3)
+		_track_place(p, delta)
 		p.input_enabled = not lens.visible and not death.visible and not map.visible and not bag.is_open
 		_prompt = _nearest_interactable(p)
 	else:
@@ -147,6 +158,58 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and event.physical_keycode == KEY_F1:
 		help_visible = not help_visible
+
+
+## Shows the place card once the player has been inside a new named place
+## for a moment (no flicker along a border; not again for a minute).
+func _track_place(p: Player, delta: float) -> void:
+	_place_t = maxf(_place_t - delta, 0.0)
+	var at := Vector2(p.global_position.x, p.global_position.z)
+	var nm := Layout.region_name(at)
+	var kind := Layout.region_kind(at)
+	if Dungeon.contains(p.global_position):
+		nm = Dungeon.room_name(p.global_position)
+		nm = "The Hollow" if nm == "the Hollow" else nm
+		kind = "dungeon"
+	if nm == _place:
+		_place_pending = ""
+		return
+	if nm != _place_pending:
+		_place_pending = nm
+		_place_hold = 0.0
+		return
+	_place_hold += delta
+	if _place_hold < 1.2:
+		return
+	_place = nm
+	_place_pending = ""
+	if _time - float(_place_seen.get(nm, -999.0)) < 60.0:
+		return
+	_place_seen[nm] = _time
+	_place_title = nm
+	_place_sub = String(PLACE_KINDS.get(kind, "")) + ("" if kind == "town" else "  ·  Floor 1")
+	_place_t = 4.5
+
+
+func _draw_place(c: Control, size: Vector2) -> void:
+	if _place_t <= 0.0 or _place_title == "":
+		return
+	var a := clampf(minf((4.5 - _place_t) * 2.0, _place_t * 1.2), 0.0, 1.0)
+	var y := size.y * 0.15
+	var w := 760.0
+	var x := size.x * 0.5 - w * 0.5
+	var glow := Color(0.0, 0.0, 0.0, 0.35 * a)
+	c.draw_string(_font(), Vector2(x + 2, y + 2), _place_title, HORIZONTAL_ALIGNMENT_CENTER, w, 46, glow)
+	c.draw_string(_font(), Vector2(x, y), _place_title, HORIZONTAL_ALIGNMENT_CENTER, w, 46, Color(1, 1, 1, a))
+	var lw := 150.0 + 90.0 * a
+	var ly := y + 16
+	var cx := size.x * 0.5
+	c.draw_line(Vector2(cx - lw, ly), Vector2(cx - 10, ly), Color(1, 1, 1, 0.7 * a), 1.5)
+	c.draw_line(Vector2(cx + 10, ly), Vector2(cx + lw, ly), Color(1, 1, 1, 0.7 * a), 1.5)
+	c.draw_colored_polygon(PackedVector2Array([Vector2(cx, ly - 5), Vector2(cx + 5, ly), Vector2(cx, ly + 5), Vector2(cx - 5, ly)]),
+		Color(GameData.UI_ACCENT.r, GameData.UI_ACCENT.g, GameData.UI_ACCENT.b, a))
+	c.draw_string(_font(), Vector2(x + 1, y + 45), _place_sub.to_upper(), HORIZONTAL_ALIGNMENT_CENTER, w, 17, glow)
+	c.draw_string(_font(), Vector2(x, y + 44), _place_sub.to_upper(), HORIZONTAL_ALIGNMENT_CENTER, w, 17, Color(0.92, 0.95, 1.0, 0.9 * a))
 
 
 func banner(text: String, style: int) -> void:
@@ -243,6 +306,7 @@ func _draw_hud() -> void:
 			if help_visible:
 				_draw_help(c, size)
 	_draw_vignette(c, p, size)
+	_draw_place(c, size)
 	_draw_banner(c, size)
 
 

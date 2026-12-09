@@ -3,8 +3,8 @@
 // scattering) and a small sun disk that blooms; fair-weather cumulus lit
 // from the sun's side with grey, sky-tinted undersides and silver edges,
 // plus thin high cirrus. Below the horizon the haze over the cloud sea.
-// No TIME, so the sky's light is baked once into the ambient and
-// reflections.
+// No TIME: the clouds drift through the `drift` uniform and the sky's
+// light is updated incrementally.
 shader_type sky;
 
 uniform vec4 zenith : source_color = vec4(0.17, 0.38, 0.78, 1.0);
@@ -16,6 +16,8 @@ uniform sampler2D cloud_noise : repeat_enable, filter_linear_mipmap;
 uniform sampler2D detail_noise : repeat_enable, filter_linear_mipmap;
 uniform float coverage = 0.5;
 uniform float cloud_scale = 0.15;
+// Slow wind drift, moved from Ambience (the sky updates incrementally).
+uniform vec2 drift = vec2(0.0);
 
 float hg(float mu, float g) {
 	float g2 = g * g;
@@ -25,7 +27,9 @@ float hg(float mu, float g) {
 float cloud_density(vec2 uv) {
 	float n = texture(cloud_noise, uv).r;
 	float d = texture(detail_noise, uv * 3.7 + vec2(0.31, 0.77)).r;
-	return n * 0.78 + d * 0.22;
+	float e = texture(detail_noise, uv * 9.3 + vec2(0.71, 0.13)).r;
+	// big shapes, then billows, then wispy erosion at the edges
+	return n * 0.74 + d * 0.2 + (e - 0.5) * 0.12;
 }
 
 void sky() {
@@ -49,10 +53,10 @@ void sky() {
 
 	if (h > 0.0) {
 		// Cumulus on a flat layer far above.
-		vec2 uv = d.xz / (h + 0.035) * cloud_scale;
+		vec2 uv = d.xz / (h + 0.035) * cloud_scale + drift;
 		float dens = cloud_density(uv);
 		float cov = mix(0.62, 0.44, coverage);
-		float c = smoothstep(cov, cov + 0.16, dens);
+		float c = smoothstep(cov, cov + 0.1, dens);
 		// Toward the sun the cloud thickens: self-shadow from one step along it.
 		vec2 sun_step = normalize(sun.xz + vec2(1e-4)) * 0.012;
 		float dens_s = cloud_density(uv + sun_step);
@@ -66,7 +70,7 @@ void sky() {
 		float fade = smoothstep(0.0, 0.18, h);
 		col = mix(col, cloud, c * fade * 0.95);
 		// Thin cirrus higher up.
-		vec2 uv2 = d.xz / (h + 0.08) * 0.09;
+		vec2 uv2 = d.xz / (h + 0.08) * 0.09 + drift * 0.6;
 		float ci = texture(detail_noise, vec2(uv2.x * 0.6, uv2.y * 2.4) + vec2(0.5, 0.2)).r;
 		ci = smoothstep(0.58, 0.82, ci) * smoothstep(0.05, 0.35, h) * (1.0 - c);
 		col = mix(col, vec3(0.94, 0.96, 1.0) * (0.9 + 0.2 * mu), ci * 0.28);

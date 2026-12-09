@@ -75,9 +75,9 @@ func _process(_d: float) -> bool:
 			cam.position = at + Vector3(0.0, 1.1, 4.4)
 			cam.look_at(at + Vector3(0, 0.95, 0))
 		elif mode == "faces":
-			cam.fov = 20
-			cam.position = Vector3(0, 1.62, 5.0)
-			cam.look_at(Vector3(0, 1.58, 0))
+			cam.fov = 13
+			cam.position = Vector3(0, 1.5, 4.2)
+			cam.look_at(Vector3(0, 1.42, 0))
 		else:
 			cam.fov = 30
 			cam.position = Vector3(0, 1.1, 8.0)

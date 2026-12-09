@@ -60,10 +60,10 @@ void fragment() {
 	// ---- eyes
 	float sx = p.x < 0.0 ? -1.0 : 1.0;        // -x is the character's left eye
 	vec3 iris_c = p.x < 0.0 ? eye_l.rgb : eye_r.rgb;
-	float w = 0.036, ht = 0.04, hb = 0.031, tilt = 0.0, lash_th = 0.0065;
-	if (eye_shape == 1) { w = 0.038; ht = 0.031; hb = 0.022; tilt = 0.16; lash_th = 0.0085; }
-	else if (eye_shape == 2) { w = 0.036; ht = 0.037; hb = 0.033; tilt = -0.09; lash_th = 0.006; }
-	vec2 c = vec2(0.057, 0.148);
+	float w = 0.032, ht = 0.034, hb = 0.026, tilt = 0.0, lash_th = 0.0052;
+	if (eye_shape == 1) { w = 0.034; ht = 0.026; hb = 0.019; tilt = 0.14; lash_th = 0.0068; }
+	else if (eye_shape == 2) { w = 0.032; ht = 0.032; hb = 0.028; tilt = -0.08; lash_th = 0.0048; }
+	vec2 c = vec2(0.054, 0.146);
 	vec2 q = (vec2(abs(p.x), p.y) - c) / eye_size;   // +q.x points to the outer corner
 	q = vec2(q.x * cos(tilt) - q.y * sin(tilt), q.x * sin(tilt) + q.y * cos(tilt));
 	float u = clamp(q.x / w, -1.0, 1.0);
@@ -81,17 +81,17 @@ void fragment() {
 	vec2 iq = (q - ic) / ir;
 	float iris_r = length(iq);
 	float iris = cov((iris_r - 1.0) * ir.x) * sclera;
-	vec3 iris_col = mix(iris_c * 1.25 + vec3(0.06), iris_c * 0.32, smoothstep(-0.7, 0.55, iq.y));
+	vec3 iris_col = mix(iris_c * 1.1 + vec3(0.04), iris_c * 0.3, smoothstep(-0.7, 0.55, iq.y));
 	iris_col = mix(iris_col, iris_c * 0.25, smoothstep(0.78, 0.98, iris_r));          // dark rim
 	float pupil = cov((length(iq / vec2(0.36, 0.5)) - 1.0) * ir.x * 0.4);
 	iris_col = mix(iris_col, iris_c * 0.12, pupil);
-	vec3 white = mix(vec3(0.98, 0.98, 1.0), vec3(0.72, 0.74, 0.86), smoothstep(-0.2, 1.0, (q.y - bottom) / max(lid - bottom, 1e-4)) * 0.6);
+	vec3 white = mix(vec3(0.9, 0.89, 0.88), vec3(0.62, 0.6, 0.66), smoothstep(-0.2, 1.0, (q.y - bottom) / max(lid - bottom, 1e-4)) * 0.6);
 	vec3 eye_col = mix(white, iris_col, iris);
 	float hl1 = cov(length(q - ic - vec2(-0.012, 0.016)) - 0.0075 * eye_size) * iris;
 	float hl2 = cov(length(q - ic - vec2(0.009, -0.014)) - 0.0035 * eye_size) * iris;
 	eye_col = mix(eye_col, vec3(1.0), max(hl1, hl2 * 0.9));
 	col = mix(col, eye_col, sclera);
-	glow_add += eye_col * sclera * 0.25 + vec3(1.0) * max(hl1, hl2) * 0.4;
+	glow_add += eye_col * sclera * 0.06 + vec3(1.0) * max(hl1, hl2) * 0.25;
 	// upper lash line (follows the lid), thicker at the outer half, with a flick
 	float lash_y = q.y - lid;
 	float th = lash_th * (0.75 + 0.6 * smoothstep(-0.4, 1.0, u)) * (1.0 - 0.3 * blink) * (1.0 - 0.35 * masculine);
@@ -104,7 +104,7 @@ void fragment() {
 	lashes = max(lashes, cov(low_d) * front * 0.7 * (1.0 - blink));
 	col = mix(col, lash.rgb, lashes);
 	// brows
-	vec2 bq2 = vec2(abs(p.x), p.y) - vec2(0.058, 0.148 + 0.04 * eye_size + 0.03);
+	vec2 bq2 = vec2(abs(p.x), p.y) - vec2(0.055, 0.146 + 0.034 * eye_size + 0.026);
 	float bx = bq2.x / 0.037;
 	float brow_y = 0.006 * (1.0 - bx * bx) * (1.0 - 0.6 * masculine) - angry * 0.012 * (0.6 - bx)
 		+ (eye_shape == 1 ? 0.004 * bx : 0.0) - masculine * 0.003 * bx;
@@ -117,5 +117,6 @@ void fragment() {
 	SPECULAR = mix(0.32, 0.6, sclera);
 	RIM = 0.18;
 	RIM_TINT = 0.5;
+	BACKLIGHT = skin.rgb * vec3(0.32, 0.12, 0.08) * (1.0 - sclera);
 	EMISSION = glow_add + fx_emission(clamp(dot(NORMAL, VIEW), 0.0, 1.0), fx_y);
 }

@@ -15,9 +15,9 @@ extends Node3D
 const CH := 16.0
 const CH_FAR := 32.0
 const NEAR := 64.0
-const PER_CHUNK := 460
-const PER_CHUNK_FAR := 520
-const FAR_SCALE := 1.55
+const PER_CHUNK := 1150
+const PER_CHUNK_FAR := 700
+const FAR_SCALE := 1.5
 const BUILDS_PER_FRAME := 2
 
 ## How far grass reaches (m), from the graphics settings.
@@ -150,10 +150,10 @@ func _build(k: Vector3i) -> MultiMeshInstance3D:
 		var x := x0 + rng.randf() * size
 		var z := z0 + rng.randf() * size
 		var roll := rng.randf()
-		var s := rng.randf_range(0.7, 1.3) * (FAR_SCALE if far else 1.0)
+		var s := rng.randf_range(0.65, 1.2) * (FAR_SCALE if far else 1.0)
 		var yaw := rng.randf() * TAU
-		var tall := rng.randf_range(0.8, 1.25)
-		var tint := rng.randf_range(0.86, 1.1)
+		var tall := rng.randf_range(0.55, 1.15)
+		var tint := rng.randf_range(0.9, 1.08)
 		if not Layout.in_floor(Vector2(x, z), 3.0):
 			continue
 		var pc := Terrain.paint_at(x, z)
@@ -164,6 +164,11 @@ func _build(k: Vector3i) -> MultiMeshInstance3D:
 		var h := Terrain.height_at(x, z)
 		if h > 60.0:
 			keep *= 1.0 - smoothstep(60.0, 90.0, h)
+		# meadows come in patches: lush in some, thin and short in others,
+		# so there is no even carpet of identical tufts
+		var patch := _patch(x, z)
+		keep *= lerpf(0.35, 1.0, patch)
+		tall *= lerpf(0.6, 1.15, patch)
 		if roll > keep:
 			continue
 		var nrm := Terrain.normal_at(x, z)
@@ -190,17 +195,25 @@ func _build(k: Vector3i) -> MultiMeshInstance3D:
 	return mmi
 
 
+## 0..1 broad patchiness of the meadow at (x, z), the same on every peer.
+static func _patch(x: float, z: float) -> float:
+	var a := sin(x * 0.083 + cos(z * 0.051) * 1.7) * 0.5 + 0.5
+	var b := sin(z * 0.097 + sin(x * 0.043) * 2.1) * 0.5 + 0.5
+	var c := sin((x + z) * 0.21) * 0.5 + 0.5
+	return clampf(a * 0.45 + b * 0.4 + c * 0.15, 0.0, 1.0)
+
+
 ## Three cards of blades crossing at 60 degrees, leaning out a little at
 ## the top; normals point up so the grass takes the light like the ground.
 static func _clump_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var w := 0.85
-	var h := 0.55
+	var w := 0.5
+	var h := 0.36
 	for q in 3:
 		var a := PI * q / 3.0 + 0.3
 		var d := Vector3(cos(a), 0.0, sin(a)) * w * 0.5
-		var out := Vector3(-sin(a), 0.0, cos(a)) * 0.08
+		var out := Vector3(-sin(a), 0.0, cos(a)) * 0.06
 		var u0 := [0.0, 0.3, 0.58][q] as float
 		var u1 := u0 + 0.42
 		var v := [
