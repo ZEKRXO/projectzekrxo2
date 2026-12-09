@@ -516,25 +516,36 @@ static func _torch(root: Node3D, at: Vector3, dir: Vector3, flick: Flicker) -> v
 	stick.position = at
 	stick.rotation = Vector3(dir.z * 0.5, 0, -dir.x * 0.5)
 	root.add_child(stick)
-	var flame := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.12
-	sm.height = 0.36
-	sm.radial_segments = 8
-	sm.rings = 4
-	flame.mesh = sm
-	flame.material_override = _mat("flame")
-	flame.position = at + Vector3(0, 0.42, 0) + dir * 0.16
-	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var flame := _flame(Vector2(0.34, 0.6))
+	flame.position = at + Vector3(0, 0.3, 0) + dir * 0.16
 	root.add_child(flame)
 	var light := OmniLight3D.new()
 	light.light_color = Color(1.0, 0.62, 0.32)
-	light.light_energy = 2.4
-	light.omni_range = 9.5
+	light.light_energy = 3.0
+	light.omni_range = 11.0
 	light.omni_attenuation = 1.4
 	light.position = at + Vector3(0, 0.55, 0) + dir * 0.4
 	root.add_child(light)
 	flick.add(light, flame)
+
+
+static var _flame_mat: ShaderMaterial
+
+
+## A living flame (shaders/flame.gdshader) with its base at the node.
+static func _flame(size: Vector2) -> MeshInstance3D:
+	if _flame_mat == null:
+		_flame_mat = ShaderMaterial.new()
+		_flame_mat.shader = load("res://shaders/flame.gdshader")
+	var q := QuadMesh.new()
+	q.size = size
+	q.center_offset = Vector3(0, size.y * 0.5, 0)
+	var mi := MeshInstance3D.new()
+	mi.mesh = q
+	mi.material_override = _flame_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = size.y
+	return mi
 
 
 static func _brazier(root: Node3D, at: Vector3, flick: Flicker) -> void:
@@ -557,14 +568,8 @@ static func _brazier(root: Node3D, at: Vector3, flick: Flicker) -> void:
 	leg.material_override = _mat("iron")
 	leg.position = at + Vector3(0, 0.4, 0)
 	root.add_child(leg)
-	var flame := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.4
-	sm.height = 0.9
-	flame.mesh = sm
-	flame.material_override = _mat("flame")
-	flame.position = at + Vector3(0, 1.55, 0)
-	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var flame := _flame(Vector2(1.05, 1.5))
+	flame.position = at + Vector3(0, 1.12, 0)
 	root.add_child(flame)
 	var light := OmniLight3D.new()
 	light.light_color = Color(1.0, 0.58, 0.28)

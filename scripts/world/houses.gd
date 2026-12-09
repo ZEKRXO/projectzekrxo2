@@ -27,7 +27,11 @@ const WALLS := {
 	"cream": Color(1, 1, 1), "rose": Color(1.0, 0.9, 0.88), "sky": Color(0.9, 0.95, 1.0), "honey": Color(1.0, 0.94, 0.78),
 }
 
+## Kit houses out to here, plain stand-ins (far_mesh) beyond.
+const NEAR_RANGE := 300.0
+
 static var _built := {}
+static var _far_mat: StandardMaterial3D
 
 
 ## The merged mesh of a house type in a roof colour and wall tint.
@@ -49,6 +53,61 @@ static func get_mesh(type: String, roof := "red", wall := "cream") -> ArrayMesh:
 			m.surface_set_material(i, Kit.tinted(n, Color.WHITE, 0.0, WALLS[wall]))
 	_built[key] = m
 	return m
+
+
+## A plain stand-in for a house seen from far off, in its colours: walls as
+## a box, a gabled roof with its ridge front to back like the kit roof's.
+static func far_mesh(type: String, roof := "red", wall := "cream") -> ArrayMesh:
+	var key := "far/%s/%s/%s" % [type, roof, wall]
+	if _built.has(key):
+		return _built[key]
+	var t: Array = TYPES[type]
+	var hw := float(t[0]) * 0.5
+	var hd := float(t[1]) * 0.5
+	var top := float(t[2]) * FLOOR_H
+	var ridge := top + float(t[0]) * 0.42 + 0.35
+	var wall_c: Color = Color(0.78, 0.72, 0.62) * (WALLS[wall] as Color)
+	var roof_c: Color = ROOFS[roof][0]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ring := [Vector3(-hw, 0, hd), Vector3(hw, 0, hd), Vector3(hw, 0, -hd), Vector3(-hw, 0, -hd)]
+	for k in 4:
+		var a: Vector3 = ring[k]
+		var b: Vector3 = ring[(k + 1) % 4]
+		var n := (b - a).cross(Vector3.UP).normalized()
+		var lo := Vector3(0, -1.2, 0)
+		var hi := Vector3(0, top, 0)
+		_tri(st, [a + lo, b + hi, b + lo], n, wall_c)
+		_tri(st, [a + lo, a + hi, b + hi], n, wall_c)
+	# Gable ends, then the two roof slopes with a little overhang.
+	for zs: float in [1.0, -1.0]:
+		_tri(st, [Vector3(-hw, top, hd * zs), Vector3(0, ridge, hd * zs), Vector3(hw, top, hd * zs)], Vector3(0, 0, zs), wall_c)
+	var o := 0.35
+	for xs: float in [1.0, -1.0]:
+		var eave_f := Vector3((hw + o) * xs, top - 0.25, hd + o)
+		var eave_b := Vector3((hw + o) * xs, top - 0.25, -hd - o)
+		var r_f := Vector3(0, ridge, hd + o)
+		var r_b := Vector3(0, ridge, -hd - o)
+		var n := Vector3(xs * (ridge - top + 0.25), hw + o, 0).normalized()
+		_tri(st, [eave_f, r_f, r_b], n, roof_c)
+		_tri(st, [eave_f, r_b, eave_b], n, roof_c)
+	var m := st.commit()
+	if _far_mat == null:
+		_far_mat = StandardMaterial3D.new()
+		_far_mat.vertex_color_use_as_albedo = true
+		_far_mat.vertex_color_is_srgb = true
+		_far_mat.roughness = 0.92
+		_far_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.surface_set_material(0, _far_mat)
+	_built[key] = m
+	return m
+
+
+static func _tri(st: SurfaceTool, pts: Array, n: Vector3, c: Color) -> void:
+	for p: Vector3 in pts:
+		st.set_normal(n)
+		st.set_color(c)
+		st.add_vertex(p)
 
 
 ## Footprint (width, depth) of a house type, for collision and placement.

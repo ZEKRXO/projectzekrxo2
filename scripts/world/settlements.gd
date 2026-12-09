@@ -66,15 +66,18 @@ static func house(type: String, c: Vector2, rot: float, roof: String, wall: Stri
 	WorldBuilder.map_houses.append([c, fp, rot, ROOF_MAP.get(roof, Color(0.75, 0.35, 0.28))])
 	if not WorldBuilder.visual:
 		return
-	WorldBuilder.add(Houses.get_mesh(type, roof, wall), Transform3D(Basis(Vector3.UP, rot), Vector3(c.x, base, c.y)))
+	# The kit house up close, a plain block with a gabled roof far off.
+	var at := Transform3D(Basis(Vector3.UP, rot), Vector3(c.x, base, c.y))
+	WorldBuilder.add(Houses.get_mesh(type, roof, wall), at, Houses.NEAR_RANGE)
+	WorldBuilder.add(Houses.far_mesh(type, roof, wall), at, 2400.0, false, Color(0, 0, 0, 0), Houses.NEAR_RANGE - 20.0)
 	var ph := base - lo + 0.7
-	WorldBuilder.add(_plinth(), WorldBuilder.xf(Vector3(c.x, base - ph * 0.5, c.y), rot, Vector3(fp.x + 0.4, ph, fp.y + 0.4)))
+	WorldBuilder.add(_plinth(), WorldBuilder.xf(Vector3(c.x, base - ph * 0.5, c.y), rot, Vector3(fp.x + 0.4, ph, fp.y + 0.4)), 2400.0)
 	# A little life round the door: bushes at the corners, flowers, crates.
 	for sx: float in [-1.0, 1.0]:
 		if WorldBuilder.vrng.randf() < 0.75:
 			var b := WorldBuilder.local(c, rot, sx * (fp.x * 0.5 + 0.1), fp.y * 0.5 + 0.55)
 			WorldBuilder.add(Kit.mesh("Bush_Common" if WorldBuilder.vrng.randf() < 0.6 else "Bush_Common_Flowers"),
-				WorldBuilder.xf(Vector3(b.x, Terrain.at(b) - 0.1, b.y), WorldBuilder.vrng.randf() * TAU, Vector3.ONE * WorldBuilder.vrng.randf_range(0.5, 0.7)), 160.0)
+				WorldBuilder.xf(Vector3(b.x, Terrain.at(b) - 0.1, b.y), WorldBuilder.vrng.randf() * TAU, Vector3.ONE * WorldBuilder.vrng.randf_range(0.5, 0.7)), 120.0)
 	if WorldBuilder.vrng.randf() < 0.6:
 		var f := WorldBuilder.local(c, rot, (1.0 if WorldBuilder.vrng.randf() < 0.5 else -1.0) * 1.35, fp.y * 0.5 + 0.7)
 		WorldBuilder.add(Kit.mesh(["Flower_3_Group", "Flower_4_Group", "Flower_1_Group"][WorldBuilder.vrng.randi() % 3]),
@@ -261,7 +264,6 @@ static func _market(y: float) -> void:
 	var awnings := [[Color(0.84, 0.34, 0.3), Color(0.97, 0.92, 0.83)], [Color(0.3, 0.52, 0.8), Color(0.95, 0.93, 0.88)],
 		[Color(0.95, 0.74, 0.3), Color(0.98, 0.95, 0.86)], [Color(0.38, 0.64, 0.42), Color(0.96, 0.93, 0.84)],
 		[Color(0.62, 0.42, 0.72), Color(0.97, 0.92, 0.9)]]
-	var produce := [Color(0.88, 0.26, 0.22), Color(0.98, 0.6, 0.2), Color(0.55, 0.78, 0.3), Color(0.56, 0.36, 0.7), Color(0.86, 0.66, 0.4)]
 	for i in 8:
 		var a := PI * 0.125 + i * PI * 0.25
 		var dir := Vector2(cos(a), sin(a))
@@ -274,11 +276,46 @@ static func _market(y: float) -> void:
 		WorldBuilder.add(WorldBuilder.with_mat(Parts.get_mesh("stall_frame"), Mats.prop(Color(0.5, 0.36, 0.25))), t)
 		WorldBuilder.add(WorldBuilder.with_mat(Parts.get_mesh("stall_canopy_a"), Mats.prop(awnings[i % 5][0], true, 0.015)), t)
 		WorldBuilder.add(WorldBuilder.with_mat(Parts.get_mesh("stall_canopy_b"), Mats.prop(awnings[i % 5][1], true, 0.015)), t)
-		WorldBuilder.add(WorldBuilder.with_mat(Parts.get_mesh("stall_goods"), Mats.prop(produce[(i + 2) % 5], true, 0.01)), t)
+		_stall_goods(t, i)
 		var side := WorldBuilder.local(c, rot, 1.95 if i % 2 == 0 else -1.95, -0.3)
 		WorldBuilder.add(Kit.mesh("Prop_Crate"), WorldBuilder.xf(Vector3(side.x, y, side.y), WorldBuilder.vrng.randf() * TAU, Vector3.ONE * 0.8), 120.0)
 		WorldBuilder.add(WorldBuilder.with_mat(Parts.get_mesh("barrel"), Mats.prop(Color(0.55, 0.37, 0.24))),
 			WorldBuilder.xf(Vector3(side.x, y, side.y) + Vector3(0.2, 0, 0.9).rotated(Vector3.UP, rot), 0.0), 120.0)
+
+
+## Three shallow trays of produce on a stall's counter, a different mix on
+## every stall.
+static var _tray: Mesh
+static var _fruit: Mesh
+const PRODUCE := [Color(0.72, 0.13, 0.1), Color(0.93, 0.5, 0.1), Color(0.46, 0.64, 0.22), Color(0.86, 0.74, 0.32),
+	Color(0.4, 0.16, 0.36), Color(0.8, 0.58, 0.36), Color(0.58, 0.72, 0.3)]
+
+
+static func _stall_goods(t: Transform3D, stall: int) -> void:
+	if _tray == null:
+		var b := BoxMesh.new()
+		b.size = Vector3(0.62, 0.1, 0.42)
+		_tray = WorldBuilder.with_mat(b, Mats.prop(Color(0.46, 0.32, 0.2), true, 0.0, 0.9))
+		var sp := SphereMesh.new()
+		sp.radius = 0.07
+		sp.height = 0.13
+		sp.radial_segments = 10
+		sp.rings = 6
+		_fruit = sp
+	for k in 3:
+		var x := (k - 1) * 0.72
+		WorldBuilder.add(_tray, t * Transform3D(Basis.IDENTITY, Vector3(x, 1.01, 0.0)), 120.0)
+		var col: Color = PRODUCE[(stall * 3 + k * 2) % PRODUCE.size()]
+		var mesh := WorldBuilder.with_mat(_fruit, Mats.prop(col, true, 0.0, 0.55))
+		for row in 3:
+			for c in 4:
+				var p := Vector3(x - 0.2 + c * 0.135 + WorldBuilder.vrng.randf_range(-0.02, 0.02), 1.1,
+					-0.13 + row * 0.13 + WorldBuilder.vrng.randf_range(-0.02, 0.02))
+				WorldBuilder.add(mesh, t * Transform3D(Basis(Vector3.UP, WorldBuilder.vrng.randf() * TAU), p), 90.0, false)
+		# A second layer heaped in the middle.
+		for c in 3:
+			var p2 := Vector3(x - 0.135 + c * 0.135, 1.2, WorldBuilder.vrng.randf_range(-0.05, 0.05))
+			WorldBuilder.add(mesh, t * Transform3D(Basis.IDENTITY, p2), 90.0, false)
 
 
 static func _town_lamps(y: float) -> void:
@@ -685,7 +722,7 @@ static func _wheat(c: Vector2, size: Vector2, ang: float) -> void:
 		while x < size.x * 0.5 - 0.5:
 			var q := c + Vector2(x + WorldBuilder.vrng.randf_range(-0.25, 0.25), z + WorldBuilder.vrng.randf_range(-0.2, 0.2)).rotated(ang)
 			if Terrain.paint_at(q.x, q.y).b > 0.5:
-				WorldBuilder.add(wheat, WorldBuilder.xf(Vector3(q.x, Terrain.at(q) - 0.05, q.y), WorldBuilder.vrng.randf() * TAU, Vector3.ONE * WorldBuilder.vrng.randf_range(1.05, 1.35)), 150.0, false,
+				WorldBuilder.add(wheat, WorldBuilder.xf(Vector3(q.x, Terrain.at(q) - 0.05, q.y), WorldBuilder.vrng.randf() * TAU, Vector3.ONE * WorldBuilder.vrng.randf_range(1.05, 1.35)), 100.0, false,
 					Color(WorldBuilder.vrng.randf_range(-0.06, 0.06), WorldBuilder.vrng.randf_range(0.0, 0.3), 0, 0))
 			x += 1.25
 		z += 1.3

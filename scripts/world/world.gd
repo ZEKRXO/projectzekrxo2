@@ -40,6 +40,9 @@ func _ready() -> void:
 	spawner.spawn_function = _spawn_entity
 
 	if DisplayServer.get_name() != "headless":
+		var air := Ambience.new()
+		air.name = "Ambience"
+		add_child(air)
 		var life := FloorLife.new()
 		life.name = "FloorLife"
 		life.world = self
@@ -1273,8 +1276,8 @@ func _set_underground(on: bool) -> void:
 		for k in keys:
 			_env_saved[k] = env.get(k)
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-		env.ambient_light_color = Color(0.32, 0.38, 0.5)
-		env.ambient_light_energy = 0.22
+		env.ambient_light_color = Color(0.36, 0.4, 0.5)
+		env.ambient_light_energy = 0.42
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 		env.fog_light_color = Color(0.03, 0.035, 0.05)
 		env.fog_density = 0.018

@@ -338,7 +338,7 @@ func _draw_window(p: Player) -> void:
 		if not _drag.is_empty() and _drag.from == "inv" and int(_drag.index) == i and _drag_pos.distance_to(_press_pos) >= 4.0:
 			continue
 		_draw_item_in(r, e, p)
-	var hint := "Drag to the hotbar  ·  right-click to equip or drink  ·  drag out of the window to drop" if not shop \
+	var hint := "Drag to the hotbar  ·  right-click to use  ·  drag out to drop" if not shop \
 		else "Click to buy  ·  right-click your things to sell them"
 	draw_string(fr, Vector2(_grid_origin().x, w.end.y - 18), hint, HORIZONTAL_ALIGNMENT_LEFT, COLS * (SLOT + GAP), 14, dark.lightened(0.3))
 
@@ -481,8 +481,31 @@ func _draw_hotbar(p: Player) -> void:
 		draw_string(f, Vector2(c.x - HOT_R - 2, c.y - HOT_R + 12), str(s + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
 			GameData.UI_TEXT_DARK)
 		if label != "":
-			draw_string(GameData.font_regular, Vector2(c.x - 40, c.y + HOT_R + 22), label, HORIZONTAL_ALIGNMENT_CENTER, 80, 12,
-				Color(1, 1, 1, 0.8))
+			var lines := _label_lines(GameData.font_regular, label, 12, HOT_GAP - 6)
+			for li in lines.size():
+				draw_string(GameData.font_regular, Vector2(c.x - HOT_GAP * 0.5, c.y + HOT_R + 14 + li * 12), lines[li],
+					HORIZONTAL_ALIGNMENT_CENTER, HOT_GAP, 12, Color(1, 1, 1, 0.8))
+
+
+## A label in one line if it fits under its slot, else two (split at the
+## space nearest the middle), each cut short with an ellipsis if need be.
+static func _label_lines(f: Font, text: String, size: int, max_w: float) -> PackedStringArray:
+	if f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= max_w or not text.contains(" "):
+		return PackedStringArray([_ellipsis(f, text, size, max_w)])
+	var best := -1
+	for i in text.length():
+		if text[i] == " " and (best < 0 or absi(i - text.length() / 2) < absi(best - text.length() / 2)):
+			best = i
+	return PackedStringArray([_ellipsis(f, text.left(best), size, max_w), _ellipsis(f, text.substr(best + 1), size, max_w)])
+
+
+static func _ellipsis(f: Font, text: String, size: int, max_w: float) -> String:
+	if f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= max_w:
+		return text
+	var t := text
+	while t.length() > 1 and f.get_string_size(t + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > max_w:
+		t = t.left(t.length() - 1)
+	return t.strip_edges() + "…"
 
 
 func _draw_drag(p: Player) -> void:

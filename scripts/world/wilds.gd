@@ -65,13 +65,32 @@ static func tree(name: String, p: Vector2, s: float, rot: float) -> void:
 	var n := _noise().get_noise_2d(p.x, p.y)
 	var custom := Color(clampf(n * 0.12 + WorldBuilder.vrng.randf_range(-0.05, 0.05), -0.12, 0.12), clampf(n * 0.5 + 0.1, 0.0, 0.35), 0, 0)
 	var xf := WorldBuilder.xf(Vector3(p.x, y, p.y), rot, Vector3.ONE * s)
-	WorldBuilder.add(Kit.mesh(name), xf, 360.0, true, custom)
+	WorldBuilder.add(Kit.mesh(name), xf, NEAR_RANGE, true, custom)
 	# Far away the tree becomes a simple crown, so woods and slopes stay
 	# wooded right across the floor instead of ending at the draw distance.
 	var far := far_tree(name)
 	if far:
-		WorldBuilder.add(far, xf, 1800.0, false, custom, 330.0)
+		WorldBuilder.add(far, xf, 1800.0, false, custom, NEAR_RANGE - 15.0)
+	# Broadleaf trees shed leaves near the camera (see Ambience).
+	var kind := ""
+	match fam:
+		"CherryBlossom":
+			kind = "petal"
+		"Birch":
+			kind = "birch"
+		"CommonTree":
+			kind = "green" if fmod(absf(p.x * 0.37 + p.y * 0.71), 3.0) < 1.0 else "broad"
+		"TallThick", "TwistedTree":
+			kind = "broad"
+	if kind != "":
+		var box := Kit.mesh(name).get_aabb()
+		var top := box.end.y * s
+		Ambience.add_tree(p, y + 0.2, y + lerpf(top * 0.38, top, 0.55), maxf(box.size.x, box.size.z) * 0.5 * s * 0.75, kind)
 
+
+## Full trees out to here, simple crowns beyond (thousands of triangles a
+## tree against a hundred).
+const NEAR_RANGE := 250.0
 
 const FAR_LEAVES := {
 	"CommonTree": "Leaves_NormalTree", "Pine": "Leaves_Pine", "GiantPine": "Leaves_GiantPine", "Birch": "Leaves_Birch",

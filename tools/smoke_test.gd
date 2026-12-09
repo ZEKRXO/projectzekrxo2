@@ -172,6 +172,7 @@ func _process(_delta: float) -> bool:
 				for m in _world.mobs():
 					kinds[m.kind] = true
 				_check(kinds.size() >= 6, "monster kinds out in the world: %s" % ", ".join(kinds.keys()))
+				_at_ease(ps[0])
 				_step = 7
 		1:
 			if _after_specials:
@@ -280,6 +281,22 @@ func _process(_delta: float) -> bool:
 				print("[smoke] done, %d failure(s)" % _fails)
 				quit(1 if _fails > 0 else 0)
 	return false
+
+
+## Out of a fight the weapon rides on the back; a swing brings it to hand,
+## and a quiet spell puts it away again.
+func _at_ease(p) -> void:
+	var m = p.model
+	_check(not m.armed and m._weapon_r.get_parent().name == "Back", "out of a fight the sword rides on the back")
+	p._play_anim("a:l0")
+	_check(m.armed and m._weapon_r.get_parent().name == "HandR", "a swing draws it at once")
+	p._vis = {}
+	m.stop_action(0.0)
+	m._update_actions(1.0)
+	p._calm_t = 100.0
+	p._feed_model(0.02)
+	m._update_ease(0.7)
+	_check(not m.armed and m._weapon_r.get_parent().name == "Back", "a quiet spell puts it away again")
 
 
 # Classes are looked up at run time: this script compiles before the

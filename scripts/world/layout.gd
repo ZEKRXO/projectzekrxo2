@@ -172,7 +172,7 @@ const PLACES := [
 	["Fernhill", FERNHILL, 46.0, "village"],
 	["Pinehollow", PINEHOLLOW, 34.0, "village"],
 	["Ashford", ASHFORD, 34.0, "village"],
-	["Hunter's Rest", HUNTERS_REST, 24.0, "village"],
+	["Hunter's Rest", HUNTERS_REST, 24.0, "village", Vector2(46, 4)],
 	["Elder Watch Ruins", RUINS, 36.0, "ruins"],
 	["The Spire Gate", TOWER, 70.0, "tower"],
 	["Skyward Overlook", OVERLOOK, 26.0, "landmark"],

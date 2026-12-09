@@ -403,7 +403,8 @@ func _draw_compass(c: Control, p: Player, size: Vector2) -> void:
 	var txt := "FLOOR 1  ·  HEARTHSTEAD  ·  SAFE" if safe else "%s  ·  PVP ACTIVE" % region
 	if Dungeon.contains(p.global_position):
 		safe = false
-		txt = "THE HOLLOW  ·  %s" % Dungeon.room_name(p.global_position).to_upper()
+		var room := Dungeon.room_name(p.global_position)
+		txt = "THE HOLLOW" if room == "the Hollow" else "THE HOLLOW  ·  %s" % room.to_upper()
 	var col := GameData.UI_ACCENT if safe else GameData.UI_DANGER
 	var pill := Rect2(size.x - 28 - 300, y + 42, 300, 26)
 	c.draw_style_box(_panel_box(Color(0.08, 0.1, 0.14, 0.55), 13), pill)

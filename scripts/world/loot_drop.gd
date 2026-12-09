@@ -87,14 +87,11 @@ func _ready() -> void:
 	# The beam.
 	var beam := MeshInstance3D.new()
 	var bh: float = BEAM_HEIGHT.get(tier, 2.0)
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.05
-	cm.bottom_radius = 0.12
-	cm.height = bh
-	cm.radial_segments = 10
-	cm.cap_top = false
-	cm.cap_bottom = false
-	beam.mesh = cm
+	# A soft upright ribbon that turns to face the camera (a thin cylinder
+	# breaks up into dashes a few metres off).
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.75 if tier < 4 else 0.95, bh)
+	beam.mesh = qm
 	var bmat := ShaderMaterial.new()
 	bmat.shader = _beam_shader()
 	bmat.set_shader_parameter("color", col)
@@ -132,13 +129,24 @@ static func _beam_shader() -> Shader:
 		_shader = Shader.new()
 		_shader.code = """
 shader_type spatial;
-render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled;
 uniform vec4 color : source_color = vec4(1.0);
+void vertex() {
+	// Stand upright and turn about the vertical to face the camera.
+	vec3 up = MODEL_MATRIX[1].xyz;
+	vec3 to_cam = INV_VIEW_MATRIX[3].xyz - MODEL_MATRIX[3].xyz;
+	vec3 side = normalize(cross(normalize(up), to_cam));
+	vec3 fwd = normalize(cross(side, normalize(up)));
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(vec4(side * length(MODEL_MATRIX[0].xyz), 0.0), vec4(up, 0.0),
+		vec4(fwd, 0.0), MODEL_MATRIX[3]);
+}
 void fragment() {
-	float up = 1.0 - UV.y;
-	float edge = pow(1.0 - abs(dot(NORMAL, VIEW)), 1.5);
-	ALBEDO = color.rgb * 1.6;
-	ALPHA = (1.0 - up) * (1.0 - up) * (1.0 - edge * 0.85) * 0.75;
+	float x = abs(UV.x - 0.5) * 2.0;
+	float v = UV.y;                       // 0 at the top, 1 at the foot
+	float core = exp(-x * x * 26.0);
+	float halo = exp(-x * x * 4.0) * 0.28;
+	float flicker = 0.9 + 0.1 * sin(TIME * 3.0 + v * 9.0);
+	ALBEDO = color.rgb * (core * 1.5 + halo) * v * v * flicker;
 }
 """
 	return _shader

@@ -19,6 +19,7 @@ const BUFFER_TIME := 0.4
 const STAGGER_TIME := 0.4
 const DRAW_TIME := 0.3          # bow: nock and draw before an arrow can fly
 const AIM_HOLD := 1.4           # bow / staff stay raised this long after a shot
+const RELAX_AFTER := 6.0        # seconds without fighting before the weapon goes back on the back
 const SOFT_RANGE := 5.5         # melee turns toward an enemy this close
 const DODGE_KINDS := {
 	# clip, warp knots, travel (m), duration, i-frames
@@ -115,6 +116,8 @@ var trail: WeaponTrail
 
 # Every peer: the attack being shown, and the remote copy's motion estimate
 var _vis: Dictionary = {}
+var _calm_t := 99.0             # seconds since this player last looked like fighting
+var _seen_hp := -1.0
 var _remote_vel := Vector3.ZERO
 var _last_pos := Vector3.ZERO
 
@@ -189,6 +192,8 @@ func setup(data: Dictionary) -> void:
 
 	var av := Avatar.new()
 	av.name = "Model"
+	av.armed = false
+	av.fidget = true
 	add_child(av)
 	av.build(look, weapon_kind, _dual())
 	av.rotation.y = facing
@@ -370,6 +375,14 @@ func _feed_model(delta: float) -> void:
 	model.set_glow(glow, GameData.UI_ACCENT)
 	if model.expression != "dead" and not dead:
 		model.expression = "fight" if (action in ["attack", "art"] or charging_slot >= 0 or guard != GameData.Guard.NONE) else ""
+	# At ease out of a fight (weapon on the back, relaxed idle). Every peer
+	# judges this from what it sees, so nothing extra goes over the network.
+	var fighting: bool = not _vis.is_empty() or model.guard or aiming > 0.05 or charging_slot >= 0 or hp < _seen_hp
+	if is_local() and action in ["attack", "art", "draw"]:
+		fighting = true
+	_seen_hp = hp
+	_calm_t = 0.0 if fighting else _calm_t + delta
+	model.set_armed(_calm_t < RELAX_AFTER or (model.armed and model.is_acting()))
 
 
 func _update_camera(delta: float) -> void:
@@ -983,6 +996,8 @@ func _play_anim(code: String) -> void:
 		"n":
 			_vis = {}
 			Sfx.play("bow_draw", global_position + Vector3(0, 1.4, 0), -4.0)
+			model.set_armed(true)
+			_calm_t = 0.0
 			# Reach the arrow onto the string and draw.
 			model.play_action("Bow_Notch", [Vector2(0, 0.42), Vector2(DRAW_TIME, 1.1)], true, 0.08, 0.15, true)
 		"z":
@@ -1003,6 +1018,8 @@ func _play_anim(code: String) -> void:
 			model.expression = "hurt"
 		"p":
 			_vis = {}
+			model.set_armed(true)
+			_calm_t = 0.0
 			model.play_action("Sword_Block", [Vector2(0, 0.0), Vector2(0.1, 0.42), Vector2(0.34, 0.8)], true, 0.04, 0.2)
 			Sfx.play("parry", global_position + Vector3(0, 1.3, 0) + forward() * 0.5)
 
@@ -1016,6 +1033,8 @@ func _vis_start(key: String) -> void:
 		_vis = {}
 		return
 	_vis = {"key": key, "def": def, "tl": tl, "t": 0.0, "seg": 0, "fx": 0, "snd": 0}
+	model.set_armed(true)
+	_calm_t = 0.0
 	model.cast_hand = str(def.get("hand", ""))
 	if trail:
 		trail.set_style(str(def.get("trail_color", "")), def.has("charge") or key == "sp")

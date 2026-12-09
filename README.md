@@ -5,18 +5,19 @@ Shard, fight through a brutally hard tower floor by floor, and lose everything
 if they die. Inspired by the feel of the VR-MMO anime genre, with every name,
 place, screen and asset our own.
 
-Phases done: **1 fight & die** and **2 creator, traits, Sigils and stats**,
-a polish pass, and a **big overhaul**: Floor 1 rebuilt as a round floating
-island, monsters instead of people, reworked combat and bow, a mage staff,
-townsfolk and animals, and a floor map.
+Phases done: **1 fight & die**, **2 creator, traits, Sigils and stats**,
+a polish pass, a **big overhaul** (monsters, reworked combat and bow, a mage
+staff, townsfolk and animals, a floor map) and now **3 the first floor boss**:
+Floor 1 rebuilt twice as big from the reference layout, a bag and hotbar,
+loot, a shop, and **the Hollow**, a hidden dungeon where the floor boss waits.
 
-![Floor 1 from the south](docs/screenshots/ov_floor.jpg)
+![Floor 1 from above: Hearthstead in the east, Greywatch Keep, Mirror Lake and the Spire Gate in the north-west](docs/screenshots/r3_overview.jpg)
 
-![Hearthstead's plaza](docs/screenshots/ov_plaza.jpg)
+![In Hearthstead: at ease with the sword on your back, loot glowing on the cobbles](docs/screenshots/r3_town.jpg)
 
-![Hearthstead from above](docs/screenshots/ov_town.jpg)
+![The Hollow: the way down to the Warden's Chamber](docs/screenshots/r3_hollow_stair.jpg)
 
-![Fighting an Ashen Husk](docs/screenshots/02_slash.jpg)
+![Fighting](docs/screenshots/02_slash.jpg)
 
 ![Character creator](docs/screenshots/creator_0.jpg)
 
@@ -47,7 +48,9 @@ godot --headless --path . -- --server --port 24680
 | Light attack (5-hit combo) | Left click | X |
 | Heavy / crit attack (depends on weapon) | R | Y |
 | Block / parry | Hold F / tap F just before a hit | LT or LB |
-| Arts (charged skills) | Hold 1-4, release when the ring is full | D-pad |
+| Hotbar: Arts (hold, release when the ring is full), potions, weapons | 1-8 | D-pad (1-4) |
+| Bag (drag things onto the hotbar, right-click to use or equip) | I | Back |
+| Talk, trade, step through a doorway | E | RB |
 | Lock on | Q or middle mouse | R3 |
 | The Lens (menu) | Tab | Start |
 | Floor map | M | |
@@ -56,7 +59,56 @@ godot --headless --path . -- --server --port 24680
 Inputs are buffered for a moment, so you can queue the next hit, a dodge or
 the R attack while the current swing finishes.
 
-## What's in the big overhaul
+## What's in the Floor 1 rebuild and phase 3
+
+- **Floor 1 is 1.4 km across**, laid out like the reference map (layout
+  only, every name our own): mountains round the rim, the walled city of
+  **Hearthstead** in the east (four gates, two ring streets, a market round the
+  Waystone), **Greywatch Keep** on its mound in the middle, **Mirror Lake** with
+  the lake town **Merewick** in the west, the **Silverrun** springing from
+  falls in the north-eastern peaks and looping round the floor, villages
+  (Millbrook, Fernhill, Pinehollow, Ashford, Hunter's Rest), seven forests, the
+  Stonewold Heights and **the Spire Gate** in a basin in the north-western
+  peaks.
+- **A more natural look**: physically lit terrain with real ground textures,
+  sky and fog in proportion, matte grass and fields, forests that stay forests
+  to the horizon (simple distant trees and houses keep the frame cheap), and
+  leaves drifting down from the trees near you, landing and settling, with
+  pollen in the light.
+- **At ease**: out of a fight your weapon rides on your back (daggers at the
+  small of the back) and you stand relaxed, looking around now and then. A
+  swing, a block, an aimed shot or a hit brings it to hand at once; after a few
+  quiet seconds you put it away again.
+- **Bag and hotbar (I)**: 24 slots and an 8-slot hotbar along the bottom.
+  Drag Arts, potions and weapons onto it; a weapon on the hotbar is equipped by
+  pressing its key. Right-click to use, equip or (at the shop) sell. HP, stamina
+  and level now sit bottom-left.
+- **Loot**: monsters drop materials, Aur, potions and now and then a weapon
+  of a higher rarity (common to legendary: same look, better numbers). Drops
+  glow by rarity and belong to whoever made the kill for a while. Dying leaves
+  your belongings on the ground for anyone to take.
+- **The Provisioner** at the market stall sells potions and starter weapons
+  and buys your finds (E to trade).
+- **The Hollow (phase 3)**: behind the falls at the Silverrun's spring a cave
+  leads under the floor: the Hall of Roots, the Crystal Gallery and the
+  Warden's Chamber, each sealed by a gate that opens when the room is clear.
+  The Hollow Warden waits at the end. The first party to fight it down opens
+  the Spire Gate to Floor 2 for the whole Shard, and the first clear earns the
+  Floorbreaker Sigil. The Hollow resets a minute after everyone has left.
+
+![The bag and the hotbar](docs/screenshots/r3_bag.jpg)
+
+![The floor map](docs/screenshots/r3_map.jpg)
+
+![A birch copse outside the city walls](docs/screenshots/r3_birches.jpg)
+
+![The Hall of Roots, the Hollow's first room](docs/screenshots/r3_hollow_hall.jpg)
+
+![Hearthstead from Greywatch Keep](docs/screenshots/r3_city.jpg)
+
+![Every weapon put away: sword, twin swords, greatsword, bow, staff, twin daggers](docs/screenshots/r3_at_ease.jpg)
+
+## What's in the big overhaul (earlier layout)
 
 - **Floor 1 is a round island floating above a sea of cloud**, laid out
   like the reference map: walled **Hearthstead** in the south-west (four
@@ -214,6 +266,10 @@ godot --path . --rendering-driver opengl3 --script tools/shots/pose_shot.gd -- c
 godot --path . --rendering-driver opengl3 --fixed-fps 60 --script tools/shots/fx_shot.gd -- bow   # Art effects
 ```
 
+`tools/shots/life_shot.gd` shoots the running game with its HUD (options for
+the bag, the shop, the map, loot and the Hollow) and `tools/shots/world_shot.gd`
+the floor alone from any viewpoint; see the comments at the top of each.
+
 ## Layout
 
 ```
@@ -221,9 +277,10 @@ scripts/autoload   GameData (tuning, weapons, traits, Sigils), Profile (slots, t
 scripts/player     Player controller, camera, combat input
 scripts/mobs       Mob AI (server-side)
 scripts/combat     Entity base, slash trail, weapon trail, hit effects, Art effects (vfx.gd)
-scripts/world      World (spawning, combat resolver, projectiles), map builder, Humanoid,
-                   rig (FK + IK), anim (clip sampling and warping), anim_clips (all clips)
-scripts/ui         HUD, Lens, death screen, main menu, character creator
+scripts/world      World (spawning, combat resolver, projectiles, loot), the floor (layout,
+                   terrain, settlements, wilds, houses), the Hollow (dungeon.gd), Avatar,
+                   loot drops, ambience (falling leaves, motes), townsfolk and animals
+scripts/ui         HUD, bag and hotbar, Lens, floor map, death screen, main menu, creator
 shaders            Toon, outline, ground + grass (shared terrain colours), VFX, slash trail, UI
 tools              Headless tests
 tools/blender      Scripts that build the character kit, the rig and the world kit in Blender

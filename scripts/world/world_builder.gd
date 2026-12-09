@@ -45,6 +45,7 @@ static func build(root: Node3D) -> void:
 	_bodies.clear()
 	_occ.clear()
 	map_trees.clear()
+	Ambience.clear()
 	map_houses.clear()
 	map_bridges.clear()
 	level = Node3D.new()
@@ -312,10 +313,10 @@ static func _environment() -> void:
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.2
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 320.0
-	sun.directional_shadow_split_1 = 0.06
-	sun.directional_shadow_split_2 = 0.18
-	sun.directional_shadow_split_3 = 0.45
+	sun.directional_shadow_max_distance = 240.0
+	sun.directional_shadow_split_1 = 0.07
+	sun.directional_shadow_split_2 = 0.2
+	sun.directional_shadow_split_3 = 0.5
 	sun.directional_shadow_blend_splits = true
 	level.add_child(sun)
 

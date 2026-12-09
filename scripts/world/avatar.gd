@@ -6,6 +6,10 @@ extends Node3D
 ## layers locomotion, an upper-body pose (guard, aim, cast) and one-shot
 ## actions that crossfade into each other.
 ##
+## Out of a fight a player stands at ease: the weapon rides on the back (daggers
+## at the small of the back) and the idle is relaxed; anything that looks like
+## fighting brings the weapon to hand at once (set_armed).
+##
 ## Actions are time-warped: a move says when (in game time) each of the clip's
 ## key frames should play, so a swing's impact lands exactly on its hit time
 ## and a slow wind-up or a long follow-through is a matter of tuning numbers.
@@ -64,6 +68,11 @@ var body_type := "f"
 var weapon_kind := ""
 var dual := false
 var stance := "unarmed"
+## Weapon in hand and the fighting stance (true), or stowed and at ease.
+var armed := true
+## Players look around now and then while standing at ease (town folk run
+## their own routines).
+var fidget := false
 
 var skeleton: Skeleton3D
 var tree: AnimationTree
@@ -75,6 +84,11 @@ var _face: ShaderMaterial
 var _body_mat: ShaderMaterial
 var _hand_r: BoneAttachment3D
 var _hand_l: BoneAttachment3D
+var _back: BoneAttachment3D
+var _waist: BoneAttachment3D
+var _stow_t := -1.0                 # counts down to letting go of the weapon on the back
+var _still_t := 0.0
+var _fidget_at := 12.0
 var _weapon_r: Node3D
 var _weapon_l: Node3D
 var _grip_r := Transform3D.IDENTITY
@@ -494,7 +508,15 @@ func hit_pause(duration := 0.07) -> void:
 
 
 func is_acting() -> bool:
-	return not _act.is_empty() and _w_target > 0.0
+	return not _act.is_empty() and _w_target > 0.0 and not bool(_act.get("gesture", false))
+
+
+## A small motion of the body's own (stowing the weapon, looking around) that
+## any action from the owner replaces and that never counts as acting.
+func _gesture(clip: String, knots: Array, upper: bool, fade_in := 0.2, fade_out := 0.3) -> void:
+	play_action(clip, knots, upper, fade_in, fade_out)
+	if not _act.is_empty():
+		_act["gesture"] = true
 
 
 func action_clip() -> String:
@@ -522,6 +544,7 @@ func _process(delta: float) -> void:
 	var dt := delta * ts
 	_update_actions(dt)
 	_update_locomotion(delta)
+	_update_ease(delta)
 	_update_face(delta)
 	_update_fx(delta)
 	_update_bow()
@@ -555,10 +578,11 @@ func _update_actions(dt: float) -> void:
 
 
 func _update_locomotion(delta: float) -> void:
-	# Idle by stance
-	if _stance_now != stance:
-		_stance_now = stance
-		_transition("idle", stance if stance in ["unarmed", "1h", "2h", "bow", "staff"] else "unarmed")
+	# Idle by stance; at ease every stance idles like the unarmed one.
+	var want_idle := stance if armed and stance in ["unarmed", "1h", "2h", "bow", "staff"] else "unarmed"
+	if _stance_now != want_idle:
+		_stance_now = want_idle
+		_transition("idle", want_idle)
 	# Air
 	var want_air := airborne
 	if want_air != _air:
@@ -643,6 +667,14 @@ func _attach_hands() -> void:
 	_hand_l.name = "HandL"
 	_hand_l.bone_name = "hand_l"
 	skeleton.add_child(_hand_l)
+	_back = BoneAttachment3D.new()
+	_back.name = "Back"
+	_back.bone_name = "spine_03"
+	skeleton.add_child(_back)
+	_waist = BoneAttachment3D.new()
+	_waist.name = "Waist"
+	_waist.bone_name = "pelvis"
+	skeleton.add_child(_waist)
 
 
 func set_weapon(kind: String, dual_wield := false) -> void:
@@ -669,7 +701,114 @@ func set_weapon(kind: String, dual_wield := false) -> void:
 			_weapon_r = _make_blade(_hand_r, _grip_r, kind)
 			if dual:
 				_weapon_l = _make_blade(_hand_l, _grip_l, kind)
+	for pair: Array in [[_weapon_r, false], [_weapon_l, true]]:
+		var h: Node3D = pair[0]
+		if h:
+			var sheath := _sheath_for(kind, pair[1])
+			h.set_meta("hand", h.get_parent())
+			h.set_meta("hand_xf", h.transform)
+			h.set_meta("sheath", sheath[0])
+			h.set_meta("sheath_xf", sheath[1])
+	_stow_t = -1.0
+	_place_weapons(not armed)
 	char_layers.call_deferred(self)
+
+
+## Weapon to hand (true) or away (false). Drawing is instant: whatever move
+## called for the weapon is already playing. Putting it away reaches back over
+## the shoulder and lets go there, unless instant.
+func set_armed(on: bool, instant := false) -> void:
+	if on == armed:
+		return
+	armed = on
+	_stow_t = -1.0
+	if on or instant or (_weapon_r == null and _weapon_l == null):
+		if on and bool(_act.get("gesture", false)):
+			stop_action(0.1)
+		_place_weapons(not on)
+		return
+	if weapon_kind in ["sword", "greatsword", "staff"] and _act.is_empty():
+		_gesture("Sword_Exit", [Vector2(0.0, 0.0), Vector2(0.3, 0.45), Vector2(0.55, 0.8), Vector2(0.9, 1.3)], true,
+			0.2, 0.25)
+		_stow_t = 0.55
+	else:
+		_stow_t = 0.15
+
+
+func _place_weapons(stowed: bool) -> void:
+	for h: Node3D in [_weapon_r, _weapon_l]:
+		if h == null or not h.has_meta("hand"):
+			continue
+		var parent: Node3D = h.get_meta("sheath" if stowed else "hand")
+		if h.get_parent() != parent:
+			h.reparent(parent, false)
+		h.transform = h.get_meta("sheath_xf" if stowed else "hand_xf")
+
+
+## Where a stowed weapon rides: the attachment and its transform there. Built
+## in the body's file frame (faces +Z, its right is -X) from the rest pose, so
+## both bodies and every outfit get the same fit.
+func _sheath_for(kind: String, left: bool) -> Array:
+	var chest := skeleton.get_bone_global_rest(skeleton.find_bone("spine_03"))
+	var hips := skeleton.get_bone_global_rest(skeleton.find_bone("pelvis"))
+	var shoulder_y := skeleton.get_bone_global_rest(skeleton.find_bone("clavicle_r")).origin.y
+	var side := 1.0 if left else -1.0
+	var back_z := chest.origin.z - 0.215
+	var bone := chest
+	var parent: Node3D = _back
+	var xf := Transform3D.IDENTITY
+	match kind:
+		"dagger":
+			# Across the small of the back, grip at the hip.
+			bone = hips
+			parent = _waist
+			xf = Transform3D(_flat_basis(Vector3(-side, -0.22, 0.0).normalized()),
+				Vector3(side * 0.13, hips.origin.y + (0.03 if left else 0.08), hips.origin.z - 0.205 - (0.025 if left else 0.0)))
+		"greatsword":
+			xf = Transform3D(_flat_basis(Vector3(-side * 0.4, -1.0, 0.0).normalized()),
+				Vector3(side * 0.18, shoulder_y + 0.14, back_z - 0.02))
+		"staff":
+			# Head up over the shoulder.
+			var d := Vector3(side * 0.45, 1.0, 0.0).normalized()
+			xf = Transform3D(_flat_basis(d), Vector3(0.0, chest.origin.y - 0.05, back_z) - d * 0.35)
+		"bow":
+			var limb := Vector3(side * 0.6, 1.0, 0.0).normalized()
+			var string_side := Vector3(0, 0, -1)
+			xf = Transform3D(Basis(string_side.cross(limb), string_side, limb),
+				Vector3(0.0, chest.origin.y - 0.08, back_z - 0.02))
+		_:
+			# Swords: grip over the shoulder, blade down across the back
+			# (a second sword crosses the first).
+			xf = Transform3D(_flat_basis(Vector3(-side * 0.5, -1.0, 0.0).normalized()),
+				Vector3(side * 0.17, shoulder_y + 0.08, back_z - (0.03 if left else 0.0)))
+	return [parent, bone.affine_inverse() * xf]
+
+
+## A blade along d with its flat against the back.
+static func _flat_basis(d: Vector3) -> Basis:
+	var z := Vector3(0, 0, 1)
+	z = (z - d * z.dot(d)).normalized()
+	return Basis(d.cross(z).normalized(), d, z)
+
+
+## At ease: let go of the weapon mid-gesture, look around now and then.
+func _update_ease(delta: float) -> void:
+	if _stow_t >= 0.0:
+		_stow_t -= delta
+		if _stow_t < 0.0 and not armed:
+			_place_weapons(true)
+	var gesture := bool(_act.get("gesture", false))
+	var moving := move_local.length() > 0.35 or airborne
+	if gesture and not _upper_only and moving and _w_target > 0.0:
+		stop_action(0.2)
+	if not fidget or armed or moving or not _act.is_empty() or guard or aim > 0.0:
+		_still_t = 0.0
+		return
+	_still_t += delta
+	if _still_t > _fidget_at:
+		_still_t = 0.0
+		_fidget_at = _rng.randf_range(10.0, 20.0)
+		_gesture("Idle_LookAround_Loop", [], false, 0.5, 0.5)
 
 
 func _make_blade(hand: Node3D, grip: Transform3D, kind: String) -> Node3D:

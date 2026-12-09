@@ -22,11 +22,16 @@ func _process(_delta: float) -> bool:
 	var w := current_scene
 	var elapsed := Time.get_ticks_msec() - _t0
 	if _phase == 0 and elapsed > 3000:
+		# The client builds the floor too, so give it a while on a busy machine.
+		var ready: bool = w != null and w.has_method("players") and w.players().filter(func(p): return p.is_local()).size() == 1 \
+			and w.mobs().size() >= 9
+		if not ready and elapsed < 25000:
+			return false
 		if w == null or not w.has_method("players"):
 			return _done(false, "world not loaded")
 		var ps: Array = w.players()
 		var mine := ps.filter(func(p): return p.is_local())
-		print("[net] players=%d local=%d mobs=%d" % [ps.size(), mine.size(), w.mobs().size()])
+		print("[net] players=%d local=%d mobs=%d (after %.1f s)" % [ps.size(), mine.size(), w.mobs().size(), elapsed / 1000.0])
 		if mine.size() != 1 or w.mobs().size() < 9:
 			return _done(false, "replication")
 		var me = mine[0]
@@ -41,6 +46,7 @@ func _process(_delta: float) -> bool:
 		me.net_pos = me.global_position
 		me.facing = 0.0
 		_phase = 1
+		_t0 = Time.get_ticks_msec() - 3000
 	elif _phase == 1 and elapsed > 3400:
 		var me = w.players().filter(func(p): return p.is_local())[0]
 		me._send_hit("sp", 0)

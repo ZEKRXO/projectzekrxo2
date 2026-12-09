@@ -1,6 +1,7 @@
 extends SceneTree
 ## Avatar line-up: every look preset on alternating bodies, each frozen in a
-## clip frame. usage: -- <out.png> <mode: lineup | faces | poses | back>
+## clip frame. usage: -- <out.png> <mode: lineup | faces | poses | back | stowed | stowed_front>
+## "stowed" shows each weapon kind put away on the back, at ease.
 var _f := 0
 var _avatars: Array = []
 
@@ -42,6 +43,8 @@ func _process(_d: float) -> bool:
 		var poses := [["Idle_Loop", 0.5], ["Sword_Idle", 0.4], ["Sword_Regular_A", 0.24], ["Bow_Aim_Neutral", 0.5],
 			["Spell_Simple_Shoot", 0.2], ["Jog_Fwd_Loop", 0.2]]
 		var weapons := ["sword", "sword", "greatsword", "bow", "staff", "dagger"]
+		var stowed := mode.begins_with("stowed")
+		var duals := [false, true, false, false, false, true]
 		for i in n:
 			var a = load("res://scripts/world/avatar.gd").new()
 			w.add_child(a)
@@ -49,7 +52,9 @@ func _process(_d: float) -> bool:
 			look["body"] = "m" if i % 2 == 1 else "f"
 			look.hair_style = i
 			look.outfit = i % 4
-			a.build(look, weapons[i] if mode == "poses" else (weapons[i] if mode != "faces" else ""), false)
+			if stowed:
+				a.armed = false
+			a.build(look, weapons[i] if mode == "poses" else (weapons[i] if mode != "faces" else ""), stowed and duals[i])
 			var p: Array = poses[i] if mode == "poses" else ["Idle_Loop", 0.6 + i * 0.3]
 			a.play_action(p[0], [Vector2(0, p[1]), Vector2(100, p[1])], false, 0.0, 0.1, true)
 			if mode == "faces":
@@ -57,7 +62,7 @@ func _process(_d: float) -> bool:
 				a.rotation.y = PI + (0.35 if i % 2 else -0.3)
 			else:
 				a.position = Vector3((i - 2.5) * 1.25, 0, 0)
-				a.rotation.y = (0.4 if mode == "back" else PI - 0.45)
+				a.rotation.y = (0.4 if mode == "back" else (0.75 if mode == "stowed" else PI - 0.45))
 			_avatars.append(a)
 		if mode == "faces":
 			cam.fov = 20
