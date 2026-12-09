@@ -109,8 +109,9 @@ const CAMPS := [
 ]
 
 
-## Named places: [name, centre, radius, kind]. Labels on the map and the
-## region shown on the HUD (the first match wins, so smaller places first).
+## Named places: [name, centre, radius, kind, (label offset in metres)].
+## Labels on the map and the region shown on the HUD (the first match wins,
+## so smaller places first).
 const PLACES := [
 	["Hearthstead", TOWN, 62.0, "town"],
 	["Millbrook", MILLBROOK, 40.0, "village"],
@@ -121,7 +122,7 @@ const PLACES := [
 	["The Spire Gate", TOWER, 50.0, "tower"],
 	["Skyward Overlook", OVERLOOK, 26.0, "landmark"],
 	["Mirror Lake", LAKE, 48.0, "water"],
-	["Greywood", Vector2(-92, -118), 74.0, "forest"],
+	["Greywood", Vector2(-92, -118), 74.0, "forest", Vector2(-18, 52)],
 	["Northwood", Vector2(16, -272), 54.0, "forest"],
 	["Eastwood", Vector2(222, -140), 44.0, "forest"],
 	["Birchmere", Vector2(214, 122), 34.0, "forest"],

@@ -129,14 +129,16 @@ func _draw_hud() -> void:
 	if p and not p.dead:
 		_draw_status(c, p)
 		_draw_party(c, p)
-		_draw_compass(c, p, size)
-		_draw_minimap(c, p, size)
-		_draw_arts(c, p, size)
-		_draw_boss(c, p, size)
-		_draw_lock(c, p)
-		_draw_crosshair(c, p, size)
-		if help_visible:
-			_draw_help(c, size)
+		# The floor map covers the middle of the screen: keep only the bars.
+		if not map.visible:
+			_draw_compass(c, p, size)
+			_draw_minimap(c, p, size)
+			_draw_arts(c, p, size)
+			_draw_boss(c, p, size)
+			_draw_lock(c, p)
+			_draw_crosshair(c, p, size)
+			if help_visible:
+				_draw_help(c, size)
 	_draw_vignette(c, p, size)
 	_draw_banner(c, size)
 

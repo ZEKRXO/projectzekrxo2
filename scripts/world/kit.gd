@@ -118,8 +118,12 @@ static func _material(src: Material, m: ArrayMesh, surf: int, box: AABB, part: S
 	k.set_shader_parameter("use_tex", 1.0 if tex else 0.0)
 	var tint := col
 	if mname.begins_with("Bark"):
-		# The kit's bark is a saturated red-brown; calm it toward grey-brown.
-		tint = Color(0.74, 0.71, 0.73) if mname.contains("Twisted") else Color(0.82, 0.79, 0.79)
+		tint = Color(0.88, 0.86, 0.84)
+		if not mname.contains("Birch"):
+			# The kit's bark is a saturated red; pull it halfway to a
+			# grey-brown so trunks read as wood, not brick.
+			k.set_shader_parameter("recolor_color", Color(0.44, 0.36, 0.3))
+			k.set_shader_parameter("recolor", 0.55)
 	elif mname.contains("WindowGlass"):
 		tint = Color(0.36, 0.48, 0.6)
 		k.set_shader_parameter("emission", Color(0.05, 0.07, 0.09))

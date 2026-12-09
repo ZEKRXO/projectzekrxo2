@@ -91,6 +91,16 @@ the R attack while the current swing finishes.
   floor boss, **The Hollow Warden**, a crystal-antlered stag. Every big
   attack shows a warning on the ground first.
 
+![In town, with the minimap](docs/screenshots/game_plaza.jpg)
+
+![The floor map](docs/screenshots/game_map.jpg)
+
+![Fernhill](docs/screenshots/ov_fernhill.jpg)
+
+![The Warden's Ring and the Spire Gate](docs/screenshots/ov_spire.jpg)
+
+![Mirror Lake](docs/screenshots/game_lake.jpg)
+
 ## What's in the polish pass
 
 - **Rigged characters and real animation**: one skinned 17-bone rig for

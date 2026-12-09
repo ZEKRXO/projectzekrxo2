@@ -161,7 +161,7 @@ func _process(_d: float) -> void:
 func _draw() -> void:
 	var tex := poll()
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.03, 0.04, 0.07, 0.72))
-	var d := minf(size.x, size.y) * 0.86
+	var d := minf(size.x, size.y) * 0.82
 	var rect := Rect2((size - Vector2(d, d)) * 0.5, Vector2(d, d))
 	var ctr := rect.get_center()
 	var font: Font = ThemeDB.fallback_font if hud == null else hud._font()
@@ -174,7 +174,7 @@ func _draw() -> void:
 	var place := func(p: Vector2) -> Vector2: return rect.position + to_uv(p) * d
 	for pl in Layout.PLACES:
 		var kind: String = pl[3]
-		var at: Vector2 = place.call(pl[1])
+		var at: Vector2 = place.call((pl[1] as Vector2) + (pl[4] if pl.size() > 4 else Vector2.ZERO))
 		var fs := 22 if kind == "town" else (17 if kind in ["village", "tower", "arena"] else 15)
 		var col := Color(1, 1, 1, 0.95) if kind != "forest" else Color(0.9, 1.0, 0.86, 0.9)
 		if kind == "forest":
@@ -200,8 +200,11 @@ func _draw() -> void:
 				draw_circle(place.call(Vector2(other.global_position.x, other.global_position.z)), 5.0, Color(0.4, 0.75, 1.0))
 	if p:
 		_arrow(place.call(Vector2(p.global_position.x, p.global_position.z)), p._cam_yaw, 11.0)
-	draw_string(font, Vector2(rect.position.x, rect.position.y - 18), "FLOOR 1  ·  VAELMOOR", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1, 1, 1, 0.95))
-	draw_string(font, Vector2(rect.end.x - 200, rect.end.y + 30), "M  close map", HORIZONTAL_ALIGNMENT_RIGHT, 200, 16, Color(1, 1, 1, 0.7))
+	# Title and hint below the disc, clear of the HP bar at the top (the HUD
+	# hides its other panels while the map is open).
+	draw_string_outline(font, Vector2(ctr.x - 200, rect.end.y + 30), "FLOOR 1  ·  VAELMOOR", HORIZONTAL_ALIGNMENT_CENTER, 400, 22, 5, Color(0.05, 0.06, 0.1, 0.7))
+	draw_string(font, Vector2(ctr.x - 200, rect.end.y + 30), "FLOOR 1  ·  VAELMOOR", HORIZONTAL_ALIGNMENT_CENTER, 400, 22, Color(1, 1, 1, 0.95))
+	draw_string(font, Vector2(rect.end.x + 20, rect.end.y + 30), "M  close map", HORIZONTAL_ALIGNMENT_LEFT, 200, 16, Color(1, 1, 1, 0.7))
 
 
 func _diamond(c: Vector2, r: float, col: Color) -> void:
